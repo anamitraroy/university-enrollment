@@ -1,6 +1,6 @@
 # Progress summary: University Enrollment Dashboard
 
-*Status as of end of Day 1 (of 3). Covers what has been built, why each decision was made, and what the analytics show so far.*
+*Snapshot written at the end of Day 1, kept as a record of the project's progress. For the finished system see the [README](../README.md), [ARCHITECTURE](ARCHITECTURE.md) and [DECISIONS](DECISIONS.md).*
 
 ---
 

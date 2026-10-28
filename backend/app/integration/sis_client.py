@@ -1,7 +1,6 @@
 """HTTP client for the SIS capacity-plan API (standard library: one POST does not need more)."""
 
 import json
-import socket
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -46,11 +45,11 @@ def post_capacity_plan(base_url: str, token: str, payload: dict, idempotency_key
             body = None
         message = body.get("error") if isinstance(body, dict) else None
         return SisResponse(exc.code, body, message, _retry_after(exc.headers.get("Retry-After")))
-    except (TimeoutError, socket.timeout):
+    except TimeoutError:
         return SisResponse(None, None, f"timed out after {timeout_s:g}s", None)
     except urllib.error.URLError as exc:
         reason = exc.reason
-        if isinstance(reason, (TimeoutError, socket.timeout)):
+        if isinstance(reason, TimeoutError):
             return SisResponse(None, None, f"timed out after {timeout_s:g}s", None)
         return SisResponse(None, None, f"connection error: {reason}", None)
     except (ConnectionError, OSError) as exc:

@@ -1,0 +1,21 @@
+# Prometheus for the Enrollment Insights stack (docker compose --profile monitoring).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    environment: local
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  # The API serves request metrics and database-derived state (ETL, data quality, outbox,
+  # forecast, sign-ins). Each scrape runs a handful of small queries.
+  - job_name: enrollment-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

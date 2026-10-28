@@ -375,3 +375,62 @@ export interface SectionRoster {
   masked: boolean;
   students: RosterStudent[];
 }
+
+// ---------------------------------------------------------------- operations
+
+export interface LoadBatch {
+  load_batch_id: number;
+  source_file: string;
+  file_sha256_prefix: string;
+  status: "running" | "succeeded" | "failed";
+  started_at: string;
+  finished_at: string | null;
+  duration_s: number | null;
+  error: string | null;
+  rows_read: number;
+  rows_rejected: number;
+  rows_inserted: number;
+  rows_updated: number;
+}
+
+export interface QualityRule {
+  rule_code: string;
+  action: "rejected" | "flagged" | "corrected";
+  severity: string;
+  entity: string;
+  findings: number;
+  description: string;
+}
+
+export interface QualitySample {
+  dq_issue_id: number;
+  entity: string;
+  entity_id: number | null;
+  action: string;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export interface OpsSummary {
+  etl: {
+    last_batch: LoadBatch | null;
+    last_success_batch_id: number | null;
+    last_success_at: string | null;
+  };
+  data_quality: { rejected: number; flagged: number; corrected: number; rules: QualityRule[] };
+  outbox: {
+    by_status: Record<"pending" | "in_flight" | "delivered" | "failed", number>;
+    oldest_undelivered_age_s: number | null;
+  };
+  integration: { attempts: Record<string, number>; attempts_24h: Record<string, number> };
+  forecast: {
+    forecast_run_id: number;
+    model_name: string;
+    created_at: string;
+    target_term_name: string;
+    wape: number | null;
+    baseline_wape: number | null;
+    interval_coverage: number | null;
+  } | null;
+  auth: { active_sessions: number; failed_logins_24h: number; locked_accounts: number; active_users: number };
+}

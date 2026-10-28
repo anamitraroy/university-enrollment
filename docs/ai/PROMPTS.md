@@ -116,3 +116,22 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 > Go ahead. Make the login and authentication be an actual webpage with database and passwords and user creation. Not just jwt.
 
 *Result:* database-backed users and server-side sessions, a sign-in page, user administration, roles, masking of student data, and an audit log ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 5). This changed the original plan, which was a JWT with two seeded users: a material change I asked for.
+
+**Prompt 18**
+> Go ahead *(confirming the remaining Day 3 work: metrics and Ops page, CI, final documentation)*
+
+*Result:* phase 6 of [`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md).
+
+---
+
+## 7. After the 3-day build
+
+**Prompt 19**
+> If I want to add the things you dropped from the scope after going from a 7 day build to a 3 day build, what would need to be done? Give me an overview of the changes required and how to do it.
+
+*Result:* an overview of 7 items (monitoring stack, Playwright end-to-end test, generated API types, blocking mypy, LMS sync, frontend unit tests, load test) with the changes, steps and effort for each.
+
+**Prompt 20**
+> Implement item 1.
+
+*Result:* Prometheus, 15 alert rules and a provisioned Grafana dashboard ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 7).

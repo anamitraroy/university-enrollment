@@ -8,10 +8,11 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.core.logging import get_logger
+from app.metrics import observe_request
 
 REQUEST_ID_HEADER = "X-Request-ID"
 _VALID_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-_QUIET_PATHS = {"/health", "/ready"}
+_QUIET_PATHS = {"/health", "/ready", "/metrics"}
 
 log = get_logger("api")
 
@@ -35,7 +36,11 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             response.headers[REQUEST_ID_HEADER] = request_id
             return response
         finally:
+            elapsed = time.perf_counter() - started
+            # The matched route template (e.g. /api/v1/courses/{course_id}) keeps metric cardinality bounded.
+            route = getattr(request.scope.get("route"), "path", "unmatched")
+            if request.url.path != "/metrics":
+                observe_request(request.method, route, status, elapsed)
             level = log.debug if request.url.path in _QUIET_PATHS and status < 500 else log.info
-            level("http.request", method=request.method, path=request.url.path,
-                  query=str(request.url.query) or None, status=status,
-                  duration_ms=round((time.perf_counter() - started) * 1000, 1))
+            level("http.request", method=request.method, path=request.url.path, route=route,
+                  query=str(request.url.query) or None, status=status, duration_ms=round(elapsed * 1000, 1))

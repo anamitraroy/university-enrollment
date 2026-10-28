@@ -8,6 +8,7 @@ import { ForecastPage } from "./pages/ForecastPage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { OpsPage } from "./pages/OpsPage";
 import { ProgramPage } from "./pages/ProgramPage";
 import { SearchPage } from "./pages/SearchPage";
 import { SectionPage } from "./pages/SectionPage";
@@ -39,6 +40,7 @@ export function App() {
           <NavLink to="/trends">Trends</NavLink>
           <NavLink to="/forecast">Forecast</NavLink>
           <NavLink to="/integrations">Integrations</NavLink>
+          <NavLink to="/ops">Ops</NavLink>
           {auth.isAdmin && <NavLink to="/admin/users">Users</NavLink>}
         </nav>
         <div className="user-menu">
@@ -58,6 +60,7 @@ export function App() {
           <Route path="/trends" element={<TrendsPage />} />
           <Route path="/forecast" element={<ForecastPage />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
+          <Route path="/ops" element={<OpsPage />} />
           <Route path="/account" element={<AccountPage />} />
           <Route path="/admin/users" element={<UsersPage />} />
           <Route path="*" element={<NotFoundPage />} />

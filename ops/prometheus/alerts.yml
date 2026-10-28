@@ -1,0 +1,128 @@
+# Alert rules. Severity: critical = act now; warning = act today; info = worth knowing.
+# Each alert's runbook annotation points at the matching section of docs/RUNBOOK.md.
+# `for:` durations are short so alerts can be demonstrated live; production would lengthen them.
+groups:
+  - name: availability
+    rules:
+      - alert: EnrollmentApiDown
+        expr: up{job="enrollment-api"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: The API is not answering Prometheus scrapes.
+          runbook: docs/RUNBOOK.md#is-it-healthy
+
+      - alert: EnrollmentDatabaseUnreachable
+        expr: enrollment_db_up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: The API cannot run its metrics queries against PostgreSQL.
+          runbook: docs/RUNBOOK.md#is-it-healthy
+
+      - alert: EnrollmentApiHighErrorRate
+        expr: |
+          sum(rate(enrollment_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(enrollment_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: More than 5% of API requests are failing with 5xx ({{ $value | humanizePercentage }}).
+          runbook: docs/RUNBOOK.md#trace-one-request-end-to-end
+
+      - alert: EnrollmentApiSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(enrollment_http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 95th percentile API latency is above 1 s ({{ $value | humanizeDuration }}).
+
+  - name: data-pipeline
+    rules:
+      - alert: EtlLastLoadFailed
+        expr: enrollment_etl_last_batch_failed == 1
+        for: 0m
+        labels: {severity: critical}
+        annotations:
+          summary: The most recent data load failed; the database still holds the previous load.
+          runbook: docs/RUNBOOK.md#common-problems
+
+      - alert: EtlStale
+        expr: time() - enrollment_etl_last_success_timestamp_seconds > 86400
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: No successful data load for {{ $value | humanizeDuration }}.
+          runbook: docs/RUNBOOK.md#routine-operations
+
+      - alert: EtlNeverSucceeded
+        expr: enrollment_db_up == 1 unless on() enrollment_etl_last_success_timestamp_seconds
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: The database is reachable but no load has ever succeeded.
+
+      - alert: EtlRowsRejected
+        expr: enrollment_etl_rows_rejected > 0
+        for: 0m
+        labels: {severity: info}
+        annotations:
+          summary: The latest load rejected {{ $value }} rows; see the Ops page for the rules involved.
+
+  - name: integration
+    rules:
+      - alert: SisDeliveryBacklogOld
+        expr: enrollment_outbox_oldest_undelivered_age_seconds > 900
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: A delivery to the SIS has been waiting {{ $value | humanizeDuration }}.
+          runbook: docs/RUNBOOK.md#common-problems
+
+      - alert: SisDeliveriesFailed
+        expr: enrollment_outbox_items{status="failed"} > 0
+        for: 0m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} SIS deliveries failed and need an admin's Retry."
+          runbook: docs/RUNBOOK.md#common-problems
+
+      - alert: SisRetriesElevated
+        expr: increase(enrollment_integration_attempts_total{result="RETRYING"}[15m]) > 5
+        for: 0m
+        labels: {severity: info}
+        annotations:
+          summary: "{{ $value | humanize }} delivery attempts needed a retry in the last 15 minutes: the SIS may be degraded."
+
+  - name: forecast
+    rules:
+      - alert: ForecastStale
+        expr: time() - enrollment_forecast_last_success_timestamp_seconds > 7 * 86400
+        for: 5m
+        labels: {severity: info}
+        annotations:
+          summary: The latest forecast is {{ $value | humanizeDuration }} old.
+
+      - alert: ForecastAccuracyDegraded
+        expr: enrollment_forecast_backtest_wape > 0.30
+        for: 0m
+        labels: {severity: warning}
+        annotations:
+          summary: Forecast backtest error (WAPE) is {{ $value | humanizePercentage }}, above 30%.
+
+  - name: security
+    rules:
+      - alert: FailedSignInsSpike
+        expr: enrollment_auth_failed_logins_24h > 50
+        for: 0m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} failed sign-ins in 24 h: possible password guessing. Check the security log."
+
+      - alert: AccountsLocked
+        expr: enrollment_auth_locked_accounts > 0
+        for: 0m
+        labels: {severity: info}
+        annotations:
+          summary: "{{ $value }} account(s) currently locked after repeated failed sign-ins."

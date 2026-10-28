@@ -3,7 +3,7 @@ COMPOSE := docker compose
 DATASET := /data/University_Student_Synthetic_Dataset.xlsx
 -include .env
 
-.PHONY: env-file sis-failures sis-timeouts sis-healthy up down reset build migrate etl forecast etl-dry test test-db lint logs psql web-dev
+.PHONY: env-file monitoring monitoring-down monitoring-reload reset-password sis-failures sis-timeouts sis-healthy up down reset build migrate etl forecast etl-dry test test-db lint logs psql web-dev
 
 # Creates .env from the example only if it is missing. Deliberately not a rule named .env:
 # make would then try to (re)create it on every run because of the include above.
@@ -21,11 +21,11 @@ up: env-file  ## Build and start everything (db -> migrate -> etl -> api -> web)
 web-dev:  ## Frontend with hot reload on :5173 (API must be running: make up)
 	cd web && npm install && npm run dev
 
-down:
-	$(COMPOSE) down
+down:  ## Stop everything, including monitoring if it is running
+	$(COMPOSE) --profile monitoring down
 
-reset: env-file  ## Wipe the database volume and start from scratch
-	$(COMPOSE) down -v
+reset: env-file  ## Wipe all volumes (database, SIS, monitoring) and start from scratch
+	$(COMPOSE) --profile monitoring down -v
 	$(MAKE) up
 
 build: env-file
@@ -52,6 +52,9 @@ test-db: env-file  ## Integration tests against the compose database
 lint: env-file
 	$(COMPOSE) run --rm --no-deps migrate sh -c "ruff check . && mypy app"
 
+reset-password: env-file  ## Recovery: temporary password for EMAIL=someone@example.edu (prompts for it)
+	$(COMPOSE) run --rm migrate python -m app.auth.cli reset-password --email $(EMAIL)
+
 logs:
 	$(COMPOSE) logs -f
 
@@ -70,3 +73,17 @@ sis-timeouts: env-file  ## SIS stores the plan but answers too late (tests idemp
 
 sis-healthy: env-file  ## Back to the dataset's normal failure rate
 	@$(SIS_ADMIN) -d '{"failure_rate": 0.05, "timeout_rate": 0}'; echo
+
+# ---- monitoring (Prometheus + Grafana, opt-in) ----
+monitoring: env-file  ## Start Prometheus and Grafana next to a running stack (make up first)
+	@test -n "$(GRAFANA_ADMIN_PASSWORD)" || { echo "Set GRAFANA_ADMIN_PASSWORD in .env first"; exit 1; }
+	$(COMPOSE) --profile monitoring up -d --no-deps prometheus grafana
+	@echo ""
+	@echo "Grafana:    http://localhost:$(or $(GRAFANA_PORT),3000)  (user admin, password from .env)"
+	@echo "Prometheus: http://localhost:$(or $(PROMETHEUS_PORT),9090)/alerts"
+
+monitoring-down:  ## Stop Prometheus and Grafana (keeps their data)
+	$(COMPOSE) --profile monitoring stop prometheus grafana
+
+monitoring-reload: env-file  ## Reload Prometheus after editing ops/prometheus/*.yml
+	curl -s -X POST http://localhost:$(or $(PROMETHEUS_PORT),9090)/-/reload && echo "reloaded"

@@ -2,6 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass, field
+from typing import Any
 
 import pandas as pd
 
@@ -18,7 +19,7 @@ class PipelineResult:
     issues: list[Issue]
     stats: dict[str, dict[str, int]] = field(default_factory=dict)
 
-    def issue_counts(self) -> dict[str, dict[str, int]]:
+    def issue_counts(self) -> dict[str, dict[str, Any]]:
         """{rule_code: {"action": ..., "count": n}} sorted by count, for logs and summaries."""
         counts = Counter((i.rule_code, i.action) for i in self.issues)
         return {code: {"action": action, "count": n}

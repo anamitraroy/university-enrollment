@@ -8,6 +8,9 @@ import type {
   IntegrationEvent,
   IntegrationSummary,
   OutboxEntry,
+  LoadBatch,
+  OpsSummary,
+  QualitySample,
   AuditEntry,
   Role,
   Me,
@@ -127,6 +130,11 @@ export const api = {
     get<IntegrationEvent[]>("/integrations/events", { source, outbox_id: outboxId, limit }),
   integrationSummary: () => get<IntegrationSummary[]>("/integrations/summary"),
   sectionStudents: (id: number) => get<SectionRoster>(`/sections/${id}/students`),
+
+  // operations
+  opsSummary: () => get<OpsSummary>("/ops/summary"),
+  opsLoads: (limit = 10) => get<LoadBatch[]>("/ops/loads", { limit }),
+  qualitySamples: (rule: string, limit = 25) => get<QualitySample[]>(`/ops/data-quality/${encodeURIComponent(rule)}`, { limit }),
 
   // auth
   me: () => get<Me>("/auth/me"),

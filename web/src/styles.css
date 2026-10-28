@@ -268,3 +268,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .user-name { text-decoration: none; font-size: 14px; display: inline-flex; gap: 8px; align-items: center; }
 .user-name:hover { text-decoration: underline; }
 @media (max-width: 760px) { .user-name { display: none; } }
+
+/* ---------- ops ---------- */
+.linklike { font: inherit; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; text-align: left; }
+.linklike:hover code { text-decoration: underline; }
+.samples { display: grid; gap: 6px; padding: 4px 0; }
+.sample { display: grid; grid-template-columns: 180px 1fr; gap: 12px; font-size: 13px; }
+.sample code { white-space: normal; word-break: break-word; }

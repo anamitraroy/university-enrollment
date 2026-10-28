@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import metrics
+from app import ops as ops_queries
 from app.api import repository as repo
 from app.api.auth import Admin, User, request_context, require_user
 from app.api.privacy import mask_email, mask_name, mask_student_number
@@ -45,6 +47,13 @@ api = APIRouter(prefix="/api/v1", dependencies=[Depends(require_user)])
 @ops.get("/health", response_model=Health, summary="Liveness: the process is up")
 def health() -> Health:
     return Health(status="ok")
+
+
+@ops.get("/metrics", include_in_schema=False)
+def prometheus_metrics() -> Response:
+    """Prometheus scrape endpoint (API port only; nginx does not expose it publicly)."""
+    body, content_type = metrics.render()
+    return Response(content=body, media_type=content_type)
 
 
 @ops.get("/ready", response_model=Readiness, summary="Readiness: database reachable and data loaded")
@@ -226,3 +235,22 @@ def section_students(section_id: int, request: Request, user: User, conn: Db) ->
               {"section_id": section_id, "students": len(students)})
         conn.commit()
     return {"section_id": section_id, "masked": not user.is_admin, "students": students}
+
+
+# ---------------------------------------------------------------- operations
+
+@api.get("/ops/summary", tags=["operations"],
+         summary="Operational snapshot: last load, data quality, delivery backlog, forecast accuracy, sign-ins")
+def ops_summary(conn: Db) -> dict:
+    return ops_queries.snapshot(conn)
+
+
+@api.get("/ops/loads", tags=["operations"], summary="Recent ETL load batches")
+def ops_loads(conn: Db, limit: Annotated[int, Query(ge=1, le=100)] = 10) -> list[dict]:
+    return ops_queries.load_history(conn, limit)
+
+
+@api.get("/ops/data-quality/{rule_code}", tags=["operations"],
+         summary="Example findings for one data-quality rule from the latest load")
+def ops_quality_samples(rule_code: str, conn: Db, limit: Annotated[int, Query(ge=1, le=200)] = 25) -> list[dict]:
+    return ops_queries.data_quality_samples(conn, rule_code, limit)

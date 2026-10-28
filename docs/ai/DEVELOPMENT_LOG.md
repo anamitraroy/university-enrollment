@@ -181,6 +181,49 @@ The AI's design, and why:
 
 The frontend was checked with esbuild and with a partial TypeScript check against library stand-ins.
 
+## Phase 6: Day 3 (operations, CI, documentation)
+
+**Generated:**
+- `app/ops.py`: one set of operational queries shared by the Ops page and the metrics, so people and alerts see the same numbers
+- `app/metrics.py`: Prometheus metrics (request count and latency per route template; ETL freshness, data quality, outbox backlog, attempt outcomes, forecast WAPE and auth activity read from the database at scrape time; reports `db_up=0` instead of erroring)
+- Ops API and Ops page
+- `app/auth/cli.py` and `make reset-password` for recovery when no admin can sign in
+- `.github/workflows/ci.yml`: lint, type check, unit tests, then migrate, load, forecast, a second-load no-op check and database tests against a Postgres service; frontend build; image builds
+- `README.md`, `docs/ARCHITECTURE.md` (6 Mermaid diagrams, all rendered to check them), `docs/DECISIONS.md` (including scalability, security, monitoring and testing), `docs/RUNBOOK.md`
+
+**Checked in the sandbox:**
+- `ruff` clean on the backend and mock SIS. This took raising line-length from 110 to 120 (63 of 65 findings were long lines), fixing the other two, plus later findings in new code.
+- `mypy` clean, but only with the libraries untyped because they aren't installed here, so CI runs it as advisory.
+- The Ops queries, run against Postgres.
+- Diagrams rendered with mmdc and inspected.
+
+## Phase 7: monitoring stack (after the 3-day build)
+
+**My instruction:** add back item 1 of the scope cut for the 3-day plan: Prometheus and Grafana in Compose, with alert rules.
+
+**Generated:**
+- `ops/prometheus/prometheus.yml`: scrapes the API every 15 s.
+- `ops/prometheus/alerts.yml`: 15 rules in five groups (availability, data pipeline, integration, forecast, security), each with a severity and a summary, most with a runbook link.
+- `ops/grafana/`: data source and dashboard provisioning, plus a 19-panel dashboard generated from a script (headline stats; API rate, latency and error ratio by route; firing alerts; outbox and attempt outcomes; data-quality findings; sign-in activity).
+- Compose: `prometheus` and `grafana` in an opt-in `monitoring` profile, published on 127.0.0.1 only, with Grafana sign-up and anonymous access off.
+- Makefile: `make monitoring`, `monitoring-down`, `monitoring-reload`; `down` and `reset` now include the profile.
+- CI: `promtool check config` validates the config and every alert expression; the dashboard JSON is parsed.
+- Docs: README, ARCHITECTURE (diagram), DECISIONS §7 and §9, and a RUNBOOK table with the first action for each alert.
+
+**Checked in the sandbox:**
+- every YAML and JSON file parses
+- every metric used by the alert rules and dashboard panels exists in the exporter (15 used, none missing)
+- the dashboard grid has no overlapping panels
+- the architecture diagram re-renders
+
+PromQL validation was left to CI, because `promtool` isn't available offline.
+
+**Design choices the AI made:**
+- **Opt-in profile:** the core demo stays fast to start.
+- **`--no-deps` on `make monitoring`:** without it, Compose would re-run the migrate, load and forecast chain just to start Prometheus.
+- **Short `for:` durations:** chosen so alerts can be shown live; production would lengthen them (stated in DECISIONS).
+- **No Alertmanager:** alerts are visible but not routed anywhere; listed as a known limitation.
+
 ---
 
 ## Architecture help

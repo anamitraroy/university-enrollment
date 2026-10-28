@@ -13,6 +13,7 @@ Behaves like a real-world partner API, including the awkward parts:
 Failure rates can be changed at runtime through /admin/failure-mode for demos.
 """
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -24,7 +25,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ.get("SIS_API_TOKEN", "")
@@ -44,7 +45,7 @@ _db: sqlite3.Connection
 
 
 def log(event: str, **fields) -> None:
-    record = {"timestamp": datetime.now(timezone.utc).isoformat(), "service": "mock-sis", "event": event, **fields}
+    record = {"timestamp": datetime.now(UTC).isoformat(), "service": "mock-sis", "event": event, **fields}
     print(json.dumps(record, default=str), flush=True)
 
 
@@ -179,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
             "sis_reference": f"SIS-CP-{uuid.uuid4().hex[:10].upper()}",
             "term_id": body["term_id"],
             "accepted_courses": len(body["courses"]),
-            "received_at": datetime.now(timezone.utc).isoformat(),
+            "received_at": datetime.now(UTC).isoformat(),
         }
         with _db_lock:
             _db.execute("INSERT INTO capacity_plans VALUES (?, ?, ?, ?, ?)",
@@ -201,10 +202,8 @@ def main() -> int:
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.daemon_threads = True
     log("sis.started", port=PORT, **_state)
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         server.serve_forever()
-    except KeyboardInterrupt:
-        pass
     return 0
 
 

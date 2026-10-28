@@ -13,6 +13,7 @@ dependencies = [
     "structlog>=24.1",
     "fastapi>=0.115,<1",
     "uvicorn[standard]>=0.30",
+    "prometheus-client>=0.20",
 ]
 
 [project.optional-dependencies]
@@ -37,7 +38,7 @@ addopts = "-p no:cacheprovider"  # containers run as a non-root user with a read
 markers = ["db: requires a reachable PostgreSQL (DATABASE_URL)"]
 
 [tool.ruff]
-line-length = 110
+line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]

@@ -1,7 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.auth import audit_router, router as auth_router, users_router
+from app.api.auth import audit_router, users_router
+from app.api.auth import router as auth_router
 from app.api.errors import register_error_handlers
 from app.api.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from app.api.routes import api, ops

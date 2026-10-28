@@ -87,7 +87,8 @@ def test_dataset_backtest_beats_naive_baseline(sheets):
 
     f = process(sheets).frames
     e, s, t, c = f["enrollment"], f["section"], f["term"], f["course"]
-    demand = e.assign(d=e["enrollment_status"].isin(["Enrolled", "Completed", "Waitlisted"])).groupby("section_id")["d"].sum()
+    seeking = e["enrollment_status"].isin(["Enrolled", "Completed", "Waitlisted"])
+    demand = e.assign(d=seeking).groupby("section_id")["d"].sum()
     sec = s.merge(demand, left_on="section_id", right_index=True, how="left").fillna({"d": 0})
     ct = (sec.groupby(["course_id", "term_id"])
           .agg(sections=("section_id", "count"), capacity=("capacity", "sum"), demand=("d", "sum")).reset_index()
