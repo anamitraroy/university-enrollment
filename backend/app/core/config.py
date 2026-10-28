@@ -1,14 +1,25 @@
 from functools import lru_cache
+from urllib.parse import quote
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Runtime configuration, read from environment variables (and .env when present)."""
+    """Runtime configuration, read from environment variables (and .env when present).
+
+    The database URL is built from the POSTGRES_* parts with URL-encoding, so passwords
+    containing @ : / # % etc. work. DATABASE_URL, if set, overrides the parts entirely.
+    """
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    database_url: str = "postgresql+psycopg://enrollment:change-me@localhost:5432/enrollment"
+    postgres_user: str = "enrollment"
+    postgres_password: str = "change-me"
+    postgres_db: str = "enrollment"
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    database_url: str | None = None
+
     log_level: str = "INFO"
     log_json: bool = True
 
@@ -18,10 +29,29 @@ class Settings(BaseSettings):
     db_max_overflow: int = 10
     search_similarity_threshold: float = 0.4
 
+    # Integration with the (mock) SIS
+    sis_base_url: str = "http://localhost:9000"
+    sis_api_token: str = ""
+    sis_timeout_s: float = 5.0
+    outbox_max_attempts: int = 6
+    outbox_backoff_base_s: float = 2.0
+    outbox_backoff_cap_s: float = 60.0
+    outbox_lease_s: int = 60
+    worker_poll_interval_s: float = 1.0
+    worker_batch_size: int = 10
+
+    @property
+    def sqlalchemy_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        user, password, db = (quote(v, safe="") for v in (self.postgres_user, self.postgres_password,
+                                                           self.postgres_db))
+        return f"postgresql+psycopg://{user}:{password}@{self.postgres_host}:{self.postgres_port}/{db}"
+
     @property
     def psycopg_dsn(self) -> str:
         """The same URL in the form libpq/psycopg expects (no SQLAlchemy driver suffix)."""
-        return self.database_url.replace("postgresql+psycopg://", "postgresql://", 1)
+        return self.sqlalchemy_url.replace("postgresql+psycopg://", "postgresql://", 1)
 
 
 @lru_cache

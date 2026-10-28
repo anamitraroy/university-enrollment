@@ -148,3 +148,181 @@ def _nest_department(row: dict[str, Any]) -> dict[str, Any]:
     dept_keys = ("department_id", "department_code", "department_name", "college_name")
     row["department"] = {k: row.pop(k) for k in dept_keys}
     return row
+
+
+# ---------------------------------------------------------------- section drill-down
+
+GRADE_ORDER = "ARRAY['A','A-','B+','B','B-','C+','C','C-','D+','D','D-','F','W']"
+
+
+def get_section(conn: Connection, section_id: int) -> dict[str, Any]:
+    row = _one(conn, """
+        SELECT se.section_id, se.section_code, se.capacity, se.delivery_mode, se.status,
+               se.enrolled, se.completed, se.waitlisted, se.dropped, se.seats_taken,
+               round(se.seats_taken::numeric / se.capacity, 4)::float AS fill_rate,
+               round(se.dropped::numeric / nullif(se.seats_taken + se.dropped, 0), 4)::float AS drop_rate,
+               cs.meeting_pattern, cs.room,
+               t.term_id, t.term_name, t.status AS term_status, t.start_date, t.end_date,
+               c.course_id, c.subject_code || ' ' || c.course_number AS course_code, c.course_title, c.credits,
+               i.instructor_id, i.first_name || ' ' || i.last_name AS instructor_name, i.rank AS instructor_rank,
+               i.status AS instructor_status, d.department_name AS instructor_department
+        FROM analytics.mv_section_enrollment se
+        JOIN core.sections cs   ON cs.section_id = se.section_id
+        JOIN core.terms t       ON t.term_id = se.term_id
+        JOIN core.courses c     ON c.course_id = se.course_id
+        JOIN core.instructors i ON i.instructor_id = se.instructor_id
+        JOIN core.departments d ON d.department_id = i.department_id
+        WHERE se.section_id = :id""", "section", section_id, id=section_id)
+
+    row["enrollment_types"] = {r["enrollment_type"]: r["n"] for r in _rows(conn, """
+        SELECT enrollment_type, count(*)::int AS n FROM core.enrollments
+        WHERE section_id = :id AND enrollment_status IN ('Enrolled', 'Completed')
+        GROUP BY 1 ORDER BY 1""", id=section_id)}
+
+    # Grades only mean something once the term is closed (the ETL clears them otherwise).
+    row["grades"] = _rows(conn, f"""
+        SELECT final_grade AS grade, count(*)::int AS n FROM core.enrollments
+        WHERE section_id = :id AND final_grade IS NOT NULL
+        GROUP BY 1 ORDER BY array_position({GRADE_ORDER}, final_grade)""", id=section_id)
+
+    row["programs"] = _rows(conn, """
+        SELECT p.program_id, p.program_name, count(*)::int AS n
+        FROM core.enrollments e
+        JOIN core.students st ON st.student_id = e.student_id
+        JOIN core.programs p  ON p.program_id = st.program_id
+        WHERE e.section_id = :id AND e.enrollment_status IN ('Enrolled', 'Completed', 'Waitlisted')
+        GROUP BY p.program_id, p.program_name ORDER BY n DESC, p.program_name LIMIT 8""", id=section_id)
+
+    row["activity"] = _rows(conn, """
+        SELECT activity_type, count(*)::int AS events, count(DISTINCT student_id)::int AS students,
+               round(avg(duration_minutes))::int AS avg_minutes,
+               count(*) FILTER (WHERE result <> 'SUCCESS')::int AS unsuccessful
+        FROM core.student_activity WHERE section_id = :id
+        GROUP BY 1 ORDER BY events DESC""", id=section_id)
+
+    row["data_quality"] = _rows(conn, """
+        WITH batch AS (
+            SELECT load_batch_id FROM etl.load_batch WHERE status = 'succeeded'
+            ORDER BY finished_at DESC LIMIT 1
+        )
+        SELECT q.rule_code, q.entity, q.action, q.message, count(*)::int AS n
+        FROM etl.dq_issue q JOIN batch b ON b.load_batch_id = q.load_batch_id
+        WHERE (q.entity = 'section' AND q.entity_id = :id)
+           OR (q.entity = 'enrollment' AND q.entity_id IN
+                (SELECT enrollment_id FROM core.enrollments WHERE section_id = :id))
+           OR (q.entity = 'student_activity' AND q.entity_id IN
+                (SELECT activity_id FROM core.student_activity WHERE section_id = :id))
+        GROUP BY 1, 2, 3, 4 ORDER BY n DESC, q.rule_code""", id=section_id)
+    return row
+
+
+# ---------------------------------------------------------------- trends
+
+def term_trends(conn: Connection) -> list[dict[str, Any]]:
+    return _rows(conn, f"""
+        SELECT {_TERM_COLS},
+               COALESCE(sum(x.sections), 0)::int AS sections,
+               COUNT(x.course_id)::int AS courses_offered,
+               COALESCE(sum(x.capacity), 0)::int AS capacity,
+               COALESCE(sum(x.seats_taken), 0)::int AS seats_taken,
+               COALESCE(sum(x.waitlisted), 0)::int AS waitlisted,
+               COALESCE(sum(x.dropped), 0)::int AS dropped,
+               COALESCE(sum(x.demand), 0)::int AS demand,
+               round(sum(x.seats_taken)::numeric / nullif(sum(x.capacity), 0), 4)::float AS fill_rate,
+               round(sum(x.dropped)::numeric / nullif(sum(x.seats_taken) + sum(x.dropped), 0), 4)::float
+                   AS drop_rate
+        FROM core.terms t
+        LEFT JOIN analytics.mv_course_term_enrollment x ON x.term_id = t.term_id
+        GROUP BY t.term_id ORDER BY t.term_seq""")
+
+
+def department_trends(conn: Connection) -> list[dict[str, Any]]:
+    rows = _rows(conn, """
+        SELECT d.department_id, d.department_code, d.department_name, d.college_name,
+               t.term_id, t.term_name, t.term_seq, t.status AS term_status,
+               COALESCE(x.sections, 0) AS sections, COALESCE(x.capacity, 0) AS capacity,
+               COALESCE(x.seats_taken, 0) AS seats_taken, COALESCE(x.waitlisted, 0) AS waitlisted,
+               COALESCE(x.demand, 0) AS demand, x.fill_rate::float AS fill_rate
+        FROM core.departments d
+        CROSS JOIN core.terms t
+        LEFT JOIN analytics.mv_department_term_enrollment x
+               ON x.department_id = d.department_id AND x.term_id = t.term_id
+        ORDER BY d.department_name, t.term_seq""")
+    departments: dict[int, dict[str, Any]] = {}
+    for r in rows:
+        dept = departments.setdefault(r["department_id"], {
+            "department_id": r["department_id"], "department_code": r["department_code"],
+            "department_name": r["department_name"], "college_name": r["college_name"], "terms": []})
+        dept["terms"].append({k: r[k] for k in ("term_id", "term_name", "term_seq", "term_status", "sections",
+                                                "capacity", "seats_taken", "waitlisted", "demand", "fill_rate")})
+    return list(departments.values())
+
+
+# ---------------------------------------------------------------- forecasts
+
+_RUN_COLS = """r.forecast_run_id, r.model_name, r.status, r.target_term_id, t.term_name AS target_term_name,
+               t.status AS target_term_status, r.created_by, r.created_at, r.finished_at, r.error"""
+_RISK_ORDER = "array_position(ARRAY['over_capacity','under_utilized','ok'], fr.risk_flag)"
+
+
+def list_forecast_runs(conn: Connection, limit: int) -> list[dict[str, Any]]:
+    return _rows(conn, f"""
+        SELECT {_RUN_COLS} FROM analytics.forecast_run r JOIN core.terms t ON t.term_id = r.target_term_id
+        ORDER BY r.forecast_run_id DESC LIMIT :limit""", limit=limit)
+
+
+def latest_forecast_run_id(conn: Connection, target_term_id: int | None) -> int:
+    row = conn.execute(text("""
+        SELECT forecast_run_id FROM analytics.forecast_run
+        WHERE status = 'succeeded' AND (CAST(:term AS integer) IS NULL OR target_term_id = :term)
+        ORDER BY forecast_run_id DESC LIMIT 1"""), {"term": target_term_id}).first()
+    if row is None:
+        raise NotFoundError("forecast for term", target_term_id if target_term_id else "(any)")
+    return int(row[0])
+
+
+def get_forecast_run(conn: Connection, run_id: int) -> dict[str, Any]:
+    run = _one(conn, f"""
+        SELECT {_RUN_COLS}, r.params, r.backtest
+        FROM analytics.forecast_run r JOIN core.terms t ON t.term_id = r.target_term_id
+        WHERE r.forecast_run_id = :id""", "forecast run", run_id, id=run_id)
+    result_cols = """fr.entity_id, fr.predicted::float AS predicted, fr.lower_bound::float AS lower_bound,
+                     fr.upper_bound::float AS upper_bound, fr.baseline::float AS baseline,
+                     fr.current_registrations, fr.capacity, fr.recommended_sections, fr.risk_flag"""
+    run["courses"] = _rows(conn, f"""
+        SELECT {result_cols}, c.subject_code || ' ' || c.course_number AS code, c.course_title AS name,
+               d.department_name, s.sections
+        FROM analytics.forecast_result fr
+        JOIN core.courses c     ON c.course_id = fr.entity_id
+        JOIN core.departments d ON d.department_id = c.department_id
+        LEFT JOIN analytics.mv_course_term_enrollment s
+               ON s.course_id = fr.entity_id AND s.term_id = :term
+        WHERE fr.forecast_run_id = :id AND fr.entity_type = 'course'
+        ORDER BY {_RISK_ORDER}, code""", id=run_id, term=run["target_term_id"])
+    run["departments"] = _rows(conn, f"""
+        SELECT {result_cols}, d.department_code AS code, d.department_name AS name, d.department_name,
+               s.sections
+        FROM analytics.forecast_result fr
+        JOIN core.departments d ON d.department_id = fr.entity_id
+        LEFT JOIN analytics.mv_department_term_enrollment s
+               ON s.department_id = fr.entity_id AND s.term_id = :term
+        WHERE fr.forecast_run_id = :id AND fr.entity_type = 'department'
+        ORDER BY d.department_name""", id=run_id, term=run["target_term_id"])
+    return run
+
+
+def course_forecast(conn: Connection, course_id: int) -> dict[str, Any] | None:
+    """The course's row in the most recent successful forecast, if it was scheduled in that term."""
+    get_course(conn, course_id)
+    row = conn.execute(text("""
+        SELECT r.forecast_run_id, r.model_name, r.target_term_id, t.term_name AS target_term_name,
+               fr.predicted::float AS predicted, fr.lower_bound::float AS lower_bound,
+               fr.upper_bound::float AS upper_bound, fr.baseline::float AS baseline,
+               fr.current_registrations, fr.capacity, fr.recommended_sections, fr.risk_flag
+        FROM analytics.forecast_result fr
+        JOIN analytics.forecast_run r ON r.forecast_run_id = fr.forecast_run_id
+        JOIN core.terms t ON t.term_id = r.target_term_id
+        WHERE fr.entity_type = 'course' AND fr.entity_id = :id AND r.status = 'succeeded'
+          AND r.forecast_run_id = (SELECT max(forecast_run_id) FROM analytics.forecast_run
+                                   WHERE status = 'succeeded')"""), {"id": course_id}).mappings().first()
+    return dict(row) if row else None

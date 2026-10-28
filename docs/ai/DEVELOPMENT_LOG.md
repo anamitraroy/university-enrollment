@@ -1,0 +1,160 @@
+# AI-assisted development log
+
+What the AI produced in each phase, how it was checked, and the architecture and debugging help it gave. The reasoning behind each design decision is in [`docs/PROGRESS.md`](../PROGRESS.md).
+
+---
+
+## Phase 0: analysis (before any code)
+
+**AI work:**
+- Read `assignment.docx`.
+- Profiled all 10 sheets: row counts, types, allowed values, and how the sheets relate.
+- Checked uniqueness and foreign keys between sheets.
+- Measured candidate data-quality problems.
+
+**Findings that changed the design:**
+
+| Finding | Design consequence |
+|---|---|
+| Only 6 terms (4 closed, 1 active, 1 planning); no course offered in all 6; 16 courses offered only once | Forecasting must pool across courses and be backtested. A model per course has too little to learn from. |
+| 887 grades on unfinished terms, 11 over-capacity sections, 16 duplicate section codes per term, grades that contradict scores | The ETL flags and records problems instead of dropping rows. Only unambiguous problems are corrected. |
+| `Integration_Events` has idempotency keys, attempt numbers and a ~5% failure rate | The simulated integration copies this shape: one row per attempt, retries, idempotency. |
+| The waitlist is a distinct enrollment status | Demand = seats taken + waitlisted. Otherwise demand is capped at capacity. |
+
+## Phase 1: Day 1 morning (data foundation)
+
+**Generated:**
+- `docker-compose.yml` (db → migrate → etl)
+- `Makefile`, `.env.example`, backend `Dockerfile`
+- Settings and structured JSON logging
+- Migration `0001` (5 schemas, constraints, indexes, outbox, forecast tables)
+- ETL modules: `spec`, `extract`, `validate`, `transform`, `quality`, `pipeline`, `load`, `run`
+- 20 unit tests and 2 database tests
+
+**How it was checked in the AI sandbox** (no Docker, no package installs):
+- A real PostgreSQL 16 was started locally.
+- The migration was run up, down and up again.
+- The full ETL was run twice against Postgres, through a minimal stand-in for the psycopg driver written for the purpose (not part of the repo):
+  - 1st run: 15,930 rows inserted
+  - 2nd run: 0 inserted, 0 updated
+  - one value edited, then reloaded: exactly 1 update
+  - a failure forced mid-load: everything rolled back
+
+**Checked by me:** `make up`, `make test` (20 passed), `make test-db` (2 passed) on WSL2 with Docker.
+
+## Phase 2: Day 1 afternoon (API and UI)
+
+**Generated:**
+- Migration `0002`: 4 materialized views and `analytics.refresh_all()`
+- FastAPI app: middleware, error handling, data layer, routes
+- React app: search, course and program pages; chart, figure and loading/error components
+- nginx config, web `Dockerfile`, Compose `api` and `web` services
+- 6 API unit tests and 7 API database tests
+
+**How it was checked in the AI sandbox:**
+- Both migrations run up, down and up against Postgres.
+- Every data-layer query run against the loaded database, including search edge cases: typos, multi-word queries, `%` and `_` in input, empty input.
+- Chart colors checked with the color-vision validator in light and dark mode.
+- All TypeScript files parsed with esbuild. A full type check wasn't possible because React type definitions weren't available offline.
+
+**Checked by me:** `make up` built and started all services, and the app works in the browser.
+
+## Phase 3: Day 2 morning (drill-down, trends, forecast)
+
+**Analysis first.** Before choosing a forecasting method, the AI measured what drives course demand in the data:
+
+| Measurement | Result |
+|---|---|
+| Correlation of demand with the number of sections | **0.90** |
+| Correlation of a section's demand with its capacity | 0.04 |
+| A course's demand per section vs its previous offering | −0.11 (no persistence) |
+| Demand per section | 18.8 ± 4.1, with no real season, level or department effects |
+
+On that evidence the AI proposed **testing** course-history models against a pooled per-section rate, rather than assuming either one. The backtest settles it.
+
+**Generated:**
+- `app/forecast/`:
+  - 5 candidate models: pooled rate, seasonal pooled rate, course rate shrunk toward the pooled rate (empirical Bayes), course mean, and a naive last-same-season baseline
+  - a rolling-origin backtest that selects the model by WAPE
+  - an empirical 80% interval
+  - recommended sections and risk flags
+  - saving runs to the database, and a CLI that Compose runs after every load
+- API: section drill-down, institution and department trends, forecast run/list/latest, and each course's forecast.
+- UI: section page, trends page (department sparklines), forecast page (model comparison, range bars, risk filter); sections linked from the course page; a forecast tile on the course page.
+- 8 forecast unit tests (including that registrations in the target term never feed the model) and 4 new API database tests.
+
+**Backtest result on the real data:**
+
+| Model | WAPE (weighted absolute % error) |
+|---|---:|
+| Pooled rate (selected) | **16.6%** |
+| Naive last same season | 37.6% |
+| Course mean | 36.4% |
+
+- The shrinkage model collapsed to the pooled rate, which confirms courses don't genuinely differ.
+- The 80% interval covered 79.8% of backtest actuals.
+- Sanity check: forecasting Fall 2026 gives 626 against 628 already registered.
+
+**Checked in the sandbox:**
+- every new SQL query against Postgres
+- forecast persistence (a run saved and read back; closed target terms rejected)
+- unit tests: 28 passed
+- all TypeScript files parsed with esbuild
+
+## Phase 4: Day 2 afternoon (integration with an external system)
+
+**Generated:**
+- **`mock-sis/`:** a separate service built only on the Python standard library, with its own image and its own SQLite storage. It has:
+  - bearer-token authentication
+  - a required `Idempotency-Key`: the same key with the same body replays the stored response; the same key with a different body returns 409
+  - failures injected at the dataset's rate and status codes (429 and 503 with Retry-After, 500, 502, 504)
+  - "slow success": the plan is stored but the reply arrives after the caller's timeout
+  - a runtime admin endpoint for demos (`make sis-failures`, `make sis-timeouts`, `make sis-healthy`)
+- **Migration `0003`:** lease, max attempts, delivery time and external reference on the outbox.
+- **`app/integration/`:**
+  - the retry policy (retryable vs permanent errors; exponential backoff with jitter that honors Retry-After)
+  - a standard-library SIS client
+  - outbox functions (publish once per forecast run, retry a failed delivery, attempt log, summary)
+  - the worker: claims rows with `FOR UPDATE SKIP LOCKED` under a lease, writes one `integration.events` row per attempt, stops gracefully on SIGTERM
+- **API:**
+  - publish a forecast (202 when queued, 200 if it was already queued)
+  - publication status for a forecast
+  - outbox list and retry
+  - attempt log and summary
+- **UI:** a "Publish to SIS" panel with live status on the Forecast page, and an Integrations page (outcome summary next to the dataset's history, live deliveries with Retry, filterable attempt log with request IDs).
+- **Tests:** 18 policy and payload unit tests; 4 database tests that drive the worker with a scripted SIS (rows are pre-leased so the running worker container can't interfere).
+
+**Verified end to end in the sandbox** (real Postgres, the real worker code, the real mock SIS):
+
+| Scenario | Result |
+|---|---|
+| 50% injected failures, 3 publications plus a duplicate publish | All delivered; the duplicate created no second row |
+| Total outage | Failed after 3 attempts; a manual retry after recovery delivered it on attempt 4; retrying a delivered item is refused |
+| SIS stores the plan but replies after our 1 s timeout | Attempt 1 recorded as RETRYING (timeout), attempt 2 got the stored result back (HTTP 200); delivered once |
+| Same key, different payload | 409, failed immediately, no retries |
+| Duplicates at the SIS | 6 plans stored under 6 distinct keys |
+
+---
+
+## Architecture help
+
+| Topic | What the AI proposed | Why I kept it |
+|---|---|---|
+| Schema layering | `raw` / `etl` / `core` / `analytics` / `integration` | Lineage, an audit trail, and a clean boundary between what was received and what is trusted |
+| Spec-driven ETL | One declarative table spec drives extraction, validation and loading | No drift between rules and loader; one edit per new column |
+| Idempotent load | `COPY` into a temp table, upsert on the primary key, only rewrite changed rows, one transaction, advisory lock | Safe to re-run and to schedule; failures leave no trace |
+| Metric definitions in SQL views | Seats taken, demand, fill rate and drop rate defined once in migration `0002` | Every screen and the forecast use the same numbers |
+| Typo-tolerant search | Trigram word-similarity per word, every word must match, `LIKE` input escaped | Usable search without adding a search engine; index-backed |
+| Request tracing | nginx assigns `X-Request-ID`; the API binds it to every log line and every error body | One ID traces a click across services, which helps live troubleshooting in the review |
+| Integration (planned for Day 2) | Transactional outbox, worker with backoff, idempotency keys, one log row per attempt | Mirrors the dataset's `Integration_Events`; user requests never wait on the external system |
+
+## Debugging help
+
+| Problem | Diagnosis | Fix |
+|---|---|---|
+| `migrate` exited 1 on first `make up` | The password contained characters that break the database URL; Postgres also keeps the first password it was created with | Use a letters-and-digits password, then `make reset` |
+| Terminal appeared frozen after `make up` | `docker compose logs -f` keeps following logs after the one-shot containers exit | `make up` now uses `docker compose wait etl` and prints the logs once |
+| `PytestCacheWarning: Permission denied` | Containers run as a non-root user that can't write to `/app` | pytest cache disabled (`-p no:cacheprovider`) |
+| `.env` appeared in a delivered zip | The Makefile had a rule named `.env` alongside `-include .env`, so make created the file even on a dry run | Rule renamed to `env-file`; zips built with exclusions and an abort check |
+| `*:Zone.Identifier` files in `git status` | Windows marks files copied into WSL through Explorer | Deleted, added to `.gitignore`, unzip inside WSL instead |
+| Issues the AI caught in its own output before delivery | See [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md), section B | – |

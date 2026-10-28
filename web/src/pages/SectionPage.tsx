@@ -1,0 +1,176 @@
+import { useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useParams } from "react-router-dom";
+import { api } from "../api/client";
+import type { SectionDetail } from "../api/types";
+import { BackToSearch } from "../components/BackToSearch";
+import { StatTile } from "../components/StatTile";
+import { EmptyState, ErrorState, LoadingBlock } from "../components/States";
+import { fmtInt, fmtPct, termStatusLabel } from "../lib/format";
+import { NotFoundPage } from "./NotFoundPage";
+
+export function SectionPage() {
+  const id = Number(useParams().id);
+  const valid = Number.isInteger(id) && id > 0;
+  const section = useQuery({ queryKey: ["section", id], queryFn: () => api.section(id), enabled: valid });
+
+  useEffect(() => {
+    if (section.data) document.title = `${section.data.section_code} · ${section.data.term_name} · Enrollment Insights`;
+  }, [section.data]);
+
+  if (!valid) return <NotFoundPage />;
+  if (section.isError) return <><BackToSearch /><ErrorState error={section.error} /></>;
+  if (section.isPending) return <><BackToSearch /><LoadingBlock label="Loading section" rows={4} /></>;
+
+  const s = section.data;
+  const repeat = s.enrollment_types["Repeat"] ?? 0;
+  return (
+    <>
+      <nav className="breadcrumb" aria-label="Breadcrumb">
+        <Link to="/">Search</Link> / <Link to={`/courses/${s.course_id}`}>{s.course_code}</Link> / {s.section_code}
+      </nav>
+      <header className="entity-head">
+        <div className="entity-code">{s.section_code} · {s.term_name}</div>
+        <h1>{s.course_title}</h1>
+        <div className="chips">
+          <span className="badge accent">{termStatusLabel[s.term_status]}</span>
+          <span className="badge">{s.delivery_mode}</span>
+          <span className="badge">{s.meeting_pattern}</span>
+          <span className="badge">Room {s.room}</span>
+          <span className="badge">Section {s.status.toLowerCase()}</span>
+        </div>
+        <div className="subtle">
+          {s.instructor_name}, {s.instructor_rank} · {s.instructor_department}
+          {s.instructor_status !== "Active" && <span className="badge warn" style={{ marginLeft: 8 }}>{s.instructor_status}</span>}
+        </div>
+      </header>
+
+      <section className="section tiles" aria-label="Key figures">
+        <StatTile label="Seats taken" value={`${fmtInt(s.seats_taken)} / ${fmtInt(s.capacity)}`}
+          sub={`${fmtPct(s.fill_rate)} full · ${fmtInt(s.enrolled)} enrolled, ${fmtInt(s.completed)} completed`} />
+        <StatTile label="Waitlisted" value={fmtInt(s.waitlisted)}
+          sub={s.seats_taken + s.waitlisted > s.capacity ? "Demand exceeds capacity" : "Room for everyone waiting"} />
+        <StatTile label="Dropped" value={fmtInt(s.dropped)} sub={`${fmtPct(s.drop_rate)} drop rate`} />
+        <StatTile label="Repeating the course" value={fmtInt(repeat)}
+          sub={s.seats_taken ? `${fmtPct(repeat / s.seats_taken)} of seats` : undefined} />
+      </section>
+
+      <div className="grid-2 section">
+        <Grades s={s} />
+        <Programs s={s} />
+      </div>
+
+      <Engagement s={s} />
+      <DataQuality s={s} />
+    </>
+  );
+}
+
+function Grades({ s }: { s: SectionDetail }) {
+  const max = Math.max(...s.grades.map((g) => g.n), 1);
+  return (
+    <section className="card" aria-labelledby="grades-h">
+      <div className="section-head"><h2 id="grades-h">Grade distribution</h2></div>
+      {s.term_status !== "Closed" ? (
+        <EmptyState>Grades appear once the term closes.</EmptyState>
+      ) : s.grades.length === 0 ? (
+        <EmptyState>No grades recorded.</EmptyState>
+      ) : (
+        <>
+          <div className="hbars">
+            {s.grades.map((g) => (
+              <div className="hbar" key={g.grade}>
+                <span className="hbar-label">{g.grade}</span>
+                <span className="hbar-track"><span className="hbar-fill" style={{ width: `${(g.n / max) * 100}%` }} /></span>
+                <span className="hbar-value">{g.n}</span>
+              </div>
+            ))}
+          </div>
+          <p className="chart-note">Letter grades only. Final scores are excluded: most disagree with their letter grade.</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Programs({ s }: { s: SectionDetail }) {
+  const max = Math.max(...s.programs.map((p) => p.n), 1);
+  return (
+    <section className="card" aria-labelledby="programs-h">
+      <div className="section-head"><h2 id="programs-h">Where students come from</h2></div>
+      {s.programs.length === 0 ? (
+        <EmptyState>No students yet.</EmptyState>
+      ) : (
+        <div className="hbars">
+          {s.programs.map((p) => (
+            <div className="hbar wide" key={p.program_id}>
+              <Link className="hbar-label" to={`/programs/${p.program_id}`}>{p.program_name}</Link>
+              <span className="hbar-track"><span className="hbar-fill" style={{ width: `${(p.n / max) * 100}%` }} /></span>
+              <span className="hbar-value">{p.n}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Engagement({ s }: { s: SectionDetail }) {
+  return (
+    <section className="section card" aria-labelledby="activity-h">
+      <div className="section-head"><h2 id="activity-h">Student activity</h2></div>
+      {s.activity.length === 0 ? (
+        <EmptyState>No activity recorded for this section.</EmptyState>
+      ) : (
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Activity</th><th className="num">Events</th><th className="num">Students</th>
+                  <th className="num">Avg minutes</th><th className="num">Unsuccessful</th></tr>
+              </thead>
+              <tbody>
+                {s.activity.map((a) => (
+                  <tr key={a.activity_type}>
+                    <td>{a.activity_type.replace(/_/g, " ").toLowerCase()}</td>
+                    <td className="num">{fmtInt(a.events)}</td>
+                    <td className="num">{fmtInt(a.students)}</td>
+                    <td className="num">{fmtInt(a.avg_minutes)}</td>
+                    <td className="num">{fmtInt(a.unsuccessful)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="chart-note">
+            Indicative only: across the dataset most activity is timestamped outside its section's term dates.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function DataQuality({ s }: { s: SectionDetail }) {
+  return (
+    <section className="section card" aria-labelledby="dq-h">
+      <div className="section-head">
+        <h2 id="dq-h">Data quality</h2>
+        <span className="muted">Findings from the latest load for this section, its enrollments and activity</span>
+      </div>
+      {s.data_quality.length === 0 ? (
+        <EmptyState>No findings.</EmptyState>
+      ) : (
+        <ul className="dq-list">
+          {s.data_quality.map((q) => (
+            <li key={`${q.rule_code}-${q.entity}`}>
+              <span className={q.action === "corrected" ? "badge accent" : "badge warn"}>{q.action}</span>
+              <span><strong>{fmtInt(q.n)}</strong> × {q.message}</span>
+              <code className="muted">{q.rule_code}</code>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

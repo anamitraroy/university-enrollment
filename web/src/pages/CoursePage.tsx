@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { TermEnrollment } from "../api/types";
 import { BackToSearch } from "../components/BackToSearch";
+import { RiskBadge } from "../components/Badges";
 import { EnrollmentChart, type ChartDatum } from "../components/EnrollmentChart";
 import { StatTile } from "../components/StatTile";
 import { ErrorState, LoadingBlock } from "../components/States";
@@ -58,6 +59,9 @@ function CourseEnrollmentView({ terms, courseId }: { terms: TermEnrollment[]; co
   const next = terms.find((t) => t.term_status === "Planning");
   const lastYear = (t?: TermEnrollment) => (t ? bySeq.get(t.term_seq - 2) : undefined); // same season, prior year
 
+  const forecast = useQuery({ queryKey: ["course", courseId, "forecast"], queryFn: () => api.courseForecast(courseId) });
+  const f = forecast.data;
+
   const chartData: ChartDatum[] = terms.map((t) => ({
     label: t.term_name,
     termStatus: t.term_status,
@@ -91,6 +95,14 @@ function CourseEnrollmentView({ terms, courseId }: { terms: TermEnrollment[]; co
             sub={next.offered ? `${fmtInt(next.sections)} section${next.sections === 1 ? "" : "s"}, ${fmtInt(next.capacity)} seats` : "Not scheduled yet"}
             change={next.offered ? relativeChange(next.demand, lastYear(next)?.demand) : null}
             changeLabel={`vs ${lastYear(next)?.term_name ?? "last year"} final`}
+          />
+        )}
+        {f && (
+          <StatTile
+            label={`Forecast · ${f.target_term_name}`}
+            value={`${fmtInt(Math.round(f.predicted))}`}
+            sub={<>80% range {fmtInt(Math.round(f.lower_bound))}–{fmtInt(Math.round(f.upper_bound))} vs {fmtInt(f.capacity)} seats{" "}
+              <span style={{ display: "inline-block", marginTop: 4 }}><RiskBadge flag={f.risk_flag} /></span></>}
           />
         )}
       </section>
@@ -185,7 +197,7 @@ function SectionsTable({ courseId, terms }: { courseId: number; terms: TermEnrol
             <tbody>
               {sections.data.map((s) => (
                 <tr key={s.section_id}>
-                  <td>{s.section_code}</td>
+                  <td><Link to={`/sections/${s.section_id}`}>{s.section_code}</Link></td>
                   <td>{s.term_name}</td>
                   <td>{s.instructor_name}</td>
                   <td>{s.delivery_mode}</td>

@@ -3,7 +3,7 @@ COMPOSE := docker compose
 DATASET := /data/University_Student_Synthetic_Dataset.xlsx
 -include .env
 
-.PHONY: env-file up down reset build migrate etl etl-dry test test-db lint logs psql web-dev
+.PHONY: env-file sis-failures sis-timeouts sis-healthy up down reset build migrate etl forecast etl-dry test test-db lint logs psql web-dev
 
 # Creates .env from the example only if it is missing. Deliberately not a rule named .env:
 # make would then try to (re)create it on every run because of the include above.
@@ -12,8 +12,8 @@ env-file:
 
 up: env-file  ## Build and start everything (db -> migrate -> etl -> api -> web), then print the load summary
 	$(COMPOSE) up -d --build
-	$(COMPOSE) wait etl
-	$(COMPOSE) logs --no-log-prefix migrate etl
+	$(COMPOSE) wait etl forecast
+	$(COMPOSE) logs --no-log-prefix migrate etl forecast
 	@echo ""
 	@echo "App:      http://localhost:$(or $(WEB_PORT),8080)"
 	@echo "API docs: http://localhost:$(or $(API_PORT),8000)/api/docs"
@@ -37,6 +37,9 @@ migrate: env-file
 etl: env-file  ## Re-run the load (idempotent)
 	$(COMPOSE) run --rm etl
 
+forecast: env-file  ## Run a new forecast for the next open term
+	$(COMPOSE) run --rm forecast
+
 etl-dry: env-file  ## Validate the workbook without touching the database
 	$(COMPOSE) run --rm --no-deps etl python -m app.etl.run --file $(DATASET) --dry-run
 
@@ -54,3 +57,16 @@ logs:
 
 psql: env-file
 	$(COMPOSE) exec db sh -c 'psql -U $$POSTGRES_USER -d $$POSTGRES_DB'
+
+# ---- integration demo: change the mock SIS's behaviour at runtime ----
+SIS_ADMIN = curl -s -X POST http://localhost:$(or $(SIS_PORT),9000)/admin/failure-mode \
+	-H "Authorization: Bearer $(SIS_API_TOKEN)" -H "Content-Type: application/json"
+
+sis-failures: env-file  ## Make the SIS fail a share of requests, e.g. make sis-failures RATE=0.7
+	@$(SIS_ADMIN) -d '{"failure_rate": $(or $(RATE),0.7)}'; echo
+
+sis-timeouts: env-file  ## SIS stores the plan but answers too late (tests idempotent replay)
+	@$(SIS_ADMIN) -d '{"timeout_rate": $(or $(RATE),1.0), "failure_rate": 0}'; echo
+
+sis-healthy: env-file  ## Back to the dataset's normal failure rate
+	@$(SIS_ADMIN) -d '{"failure_rate": 0.05, "timeout_rate": 0}'; echo

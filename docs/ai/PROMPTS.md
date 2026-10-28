@@ -1,0 +1,104 @@
+# Important prompts and instructions
+
+These are my prompts to Claude, verbatim and in order. Routine back-and-forth (confirmations, pasted logs) is summarized in brackets. After each prompt is a short note on what it produced.
+
+---
+
+## Standing instructions (applied to every response)
+
+> When asked to write code, you will be an expert in whatever architecture or language you're being asked to write in. Think carefully about the given requirements and assess whether you're meeting them, and output efficient and robust code that meet the requirements. Give instructions on how to run the code only if asked, do not create readme files and such unless asked specifically.
+
+**Effect:** the AI checked its work against the requirements before delivering it, and added no README or extra documentation that I hadn't asked for. This file exists because I asked for it.
+
+---
+
+## 1. Analysis and planning
+
+**Prompt 1: understand the assignment**
+> The assignment.docx file contains the instructions for creating a full stack dashboard using the data in the University_Student_Synthetic_Dataset.xlsx file. Go through assignment.docx and give me the following:
+> 1. Identify what modules need to be created for the project
+> 2. Determine the best tech stack to implement the modules
+> 3. Determine the steps needed to create each module
+> 4. Outline how to integrate the different modules
+
+*Result:* the AI read the brief and profiled all 10 sheets of the dataset before answering. It proposed 10 modules (M1–M10), a Python, PostgreSQL and React stack with reasons for each choice, the steps for each module, and an integration design (shared schema, outbox, request ID).
+
+**Prompt 2: fit it to the time available**
+> I need to build this in 3 days. Give me an appropriate build order
+
+*Result:* a 3-day plan built around getting a thin version working end to end on Day 1, with an explicit list of what to cut and a rule for what to cut first if time slips.
+
+**Prompt 3: start building, and document the plan**
+> Go ahead. Also create a doc with the module and tech stack information
+
+*Result:* a planning document (modules, stack, architecture diagram, build order) and the Day 1 morning code: repo skeleton, Compose, migration 0001, the ETL and its tests.
+
+---
+
+## 2. Running it locally
+
+**Prompt 4**
+> How do I build and run this on my machine? And should I make it a git repo at the end or right now?
+
+*Result:* setup and run steps; advice to start git immediately so the history shows how the work progressed.
+
+**Prompts 5–7: debugging from my machine** *[pasted terminal output]*
+> I ran make up, getting this error … service "migrate" didn't complete successfully: exit 1
+
+> … now the migrate-1 exited successfully and etl-1 started … But now the cursor seems to be stuck and I cannot write anything in the command line
+
+> make test got a warning but no errors … PytestCacheWarning: could not create cache path … Permission denied
+
+*Result:* three fixes, recorded in [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md) (items 1–3).
+
+**Prompt 8**
+> how to set up a git for this?
+
+*Result:* git and GitHub setup steps (private repo, authentication, keeping `.env` out).
+
+---
+
+## 3. Day 1 afternoon build
+
+**Prompt 9**
+> Okay, I've created the github repo and pushed everything. What's next
+
+*Result:* migration 0002 (analytics views), the FastAPI service (search, course and program history, sections, health and readiness), and the React app (search, course and program pages).
+
+**Prompt 10: review of what was delivered**
+> The new .zip does include .env, which I have skipped before unzipping. Ensure that future .zips don't contain .env. *[plus `git status` output showing `:Zone.Identifier` files]*
+
+*Result:* the root cause was found and fixed, a packaging guard was added, and Zone.Identifier files were cleaned up and ignored. See [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md) items 4–5.
+
+---
+
+## 4. Documentation
+
+**Prompt 11**
+> make up worked, the app is running fine. give me a .md summary of what has been done till now and the purpose behind everything that has been done. Give some information of the different analytics that have been done also
+
+*Result:* `docs/PROGRESS.md`. All of its figures were computed from the data with code.
+
+**Prompt 12**
+> Create one or more .md files as mentioned in the AI-assisted development section of assignment.docx
+
+*Result:* `AI_USAGE.md` and the files in `docs/ai/`.
+
+---
+
+## 5. Day 2
+
+**Prompt 13**
+> So what's the next step
+
+*Result:* the AI first measured what drives demand (number of sections, correlation 0.90; capacity, 0.04; a course's own history, −0.11). It then built the section drill-down, the trends page, and a forecast in which a backtest chooses between five candidate models (see [`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 3).
+
+**Prompt 14** *[pasted output]*
+> I ran make up and got this warning: make: warning: Clock skew detected.
+
+*Result:* the cause was diagnosed (zip times from a UTC sandbox) and the packaging fixed. See [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md) item 6.
+
+**Prompt 15**
+> Go ahead *(confirming the plan for the external-system integration)*
+
+*Result:* mock SIS, transactional outbox, retrying worker, publish button and Integrations page (phase 4).

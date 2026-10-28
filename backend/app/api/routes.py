@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -8,16 +8,28 @@ from app.api import repository as repo
 from app.api.schemas import (
     CourseDetail,
     CourseEnrollment,
+    CourseForecast,
+    DepartmentTrend,
+    ForecastRequest,
+    ForecastRun,
+    ForecastRunSummary,
     Health,
+    IntegrationEvent,
+    IntegrationSummary,
+    OutboxEntry,
     ProgramDetail,
     ProgramEnrollment,
     Readiness,
     SearchResponse,
+    SectionDetail,
     SectionSummary,
     Term,
+    TermTrend,
 )
 from app.core.config import get_settings
 from app.db import get_connection, get_engine
+from app.forecast.service import ForecastInputError, run_forecast
+from app.integration import outbox
 
 Db = Annotated[Connection, Depends(get_connection)]
 
@@ -88,3 +100,104 @@ def program(program_id: int, conn: Db) -> dict:
          summary="Enrollments taken by the program's students, per term")
 def program_enrollment(program_id: int, conn: Db) -> ProgramEnrollment:
     return ProgramEnrollment(program_id=program_id, terms=repo.program_enrollment(conn, program_id))
+
+
+@api.get("/sections/{section_id}", response_model=SectionDetail, tags=["sections"],
+         summary="Section drill-down: seats, grades, programs, engagement and data-quality findings")
+def section(section_id: int, conn: Db) -> dict:
+    return repo.get_section(conn, section_id)
+
+
+@api.get("/trends/terms", response_model=list[TermTrend], tags=["trends"],
+         summary="Institution-wide enrollment per term")
+def term_trends(conn: Db) -> list[dict]:
+    return repo.term_trends(conn)
+
+
+@api.get("/trends/departments", response_model=list[DepartmentTrend], tags=["trends"],
+         summary="Enrollment per department per term (every term present, zeros where nothing ran)")
+def department_trends(conn: Db) -> list[dict]:
+    return repo.department_trends(conn)
+
+
+@api.get("/forecasts", response_model=list[ForecastRunSummary], tags=["forecasts"])
+def forecast_runs(conn: Db, limit: Annotated[int, Query(ge=1, le=100)] = 20) -> list[dict]:
+    return repo.list_forecast_runs(conn, limit)
+
+
+@api.post("/forecasts", response_model=ForecastRun, status_code=201, tags=["forecasts"],
+          summary="Run a forecast (default target: the next term still taking registrations)")
+def create_forecast(conn: Db, body: ForecastRequest | None = None) -> dict:
+    try:
+        run_id = run_forecast(conn, body.target_term_id if body else None, created_by="api")
+    except ForecastInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return repo.get_forecast_run(conn, run_id)
+
+
+@api.get("/forecasts/latest", response_model=ForecastRun, tags=["forecasts"])
+def latest_forecast(conn: Db, target_term_id: int | None = None) -> dict:
+    return repo.get_forecast_run(conn, repo.latest_forecast_run_id(conn, target_term_id))
+
+
+@api.get("/forecasts/{run_id}", response_model=ForecastRun, tags=["forecasts"])
+def forecast(run_id: int, conn: Db) -> dict:
+    return repo.get_forecast_run(conn, run_id)
+
+
+@api.get("/courses/{course_id}/forecast", response_model=CourseForecast | None, tags=["courses"],
+         summary="This course in the latest forecast; null if it is not scheduled in that term")
+def course_forecast(course_id: int, conn: Db) -> dict | None:
+    return repo.course_forecast(conn, course_id)
+
+
+# ---------------------------------------------------------------- integration (SIS publication)
+
+@api.post("/forecasts/{run_id}/publish", response_model=OutboxEntry, status_code=202, tags=["integration"],
+          summary="Queue this forecast for delivery to the SIS (202 queued; 200 if already queued)")
+def publish_forecast(run_id: int, request: Request, response: Response, conn: Db) -> dict:
+    try:
+        row, created = outbox.enqueue_forecast_publication(
+            conn, run_id, getattr(request.state, "request_id", None), get_settings().outbox_max_attempts)
+    except outbox.PublishError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not created:
+        response.status_code = 200
+    return row
+
+
+@api.get("/forecasts/{run_id}/publication", response_model=OutboxEntry | None, tags=["integration"],
+         summary="Delivery status of this forecast to the SIS; null if never published")
+def forecast_publication(run_id: int, conn: Db) -> dict | None:
+    return outbox.publication_for_run(conn, run_id)
+
+
+@api.get("/integrations/outbox", response_model=list[OutboxEntry], tags=["integration"])
+def outbox_entries(conn: Db, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> list[dict]:
+    return outbox.list_outbox(conn, limit)
+
+
+@api.post("/integrations/outbox/{outbox_id}/retry", response_model=OutboxEntry, tags=["integration"],
+          summary="Give a failed delivery another round of attempts")
+def retry_outbox(outbox_id: int, conn: Db) -> dict:
+    try:
+        return outbox.retry_failed(conn, outbox_id, get_settings().outbox_max_attempts)
+    except outbox.OutboxStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@api.get("/integrations/events", response_model=list[IntegrationEvent], tags=["integration"],
+         summary="Delivery attempts, newest first (source: app, dataset or all)")
+def integration_events(
+    conn: Db,
+    source: Annotated[Literal["app", "dataset", "all"], Query()] = "app",
+    outbox_id: int | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[dict]:
+    return outbox.list_events(conn, source, outbox_id, limit)
+
+
+@api.get("/integrations/summary", response_model=list[IntegrationSummary], tags=["integration"],
+         summary="Outcome counts per source and target system")
+def integration_summary(conn: Db) -> list[dict]:
+    return outbox.event_summary(conn)

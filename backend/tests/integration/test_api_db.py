@@ -62,3 +62,38 @@ def test_program_detail_and_history(client):
 def test_unknown_course_is_404(client):
     r = client.get("/api/v1/courses/999999")
     assert r.status_code == 404 and r.json()["error"]["message"] == "course 999999 not found"
+
+
+def test_section_drill_down(client):
+    sid = client.get("/api/v1/courses/1/sections").json()[0]["section_id"]
+    s = client.get(f"/api/v1/sections/{sid}").json()
+    assert s["seats_taken"] == s["enrolled"] + s["completed"]
+    assert sum(s["enrollment_types"].values()) == s["seats_taken"]
+    if s["term_status"] != "Closed":
+        assert s["grades"] == []  # the ETL clears grades on unfinished terms
+
+
+def test_term_trends_match_course_level_totals(client):
+    trends = client.get("/api/v1/trends/terms").json()
+    assert len(trends) == 6
+    for t in trends:
+        assert t["demand"] == t["seats_taken"] + t["waitlisted"]
+    depts = client.get("/api/v1/trends/departments").json()
+    assert all(len(d["terms"]) == 6 for d in depts)
+
+
+def test_forecast_run_and_latest(client):
+    r = client.post("/api/v1/forecasts", json={})
+    assert r.status_code == 201
+    run = r.json()
+    assert run["status"] == "succeeded" and run["target_term_status"] in ("Planning", "Active")
+    assert run["backtest"]["selected"] == run["model_name"]
+    assert run["courses"] and all(c["lower_bound"] <= c["predicted"] <= c["upper_bound"] for c in run["courses"])
+    latest = client.get("/api/v1/forecasts/latest").json()
+    assert latest["forecast_run_id"] == run["forecast_run_id"]
+
+
+def test_forecast_rejects_closed_term(client):
+    closed = next(t for t in client.get("/api/v1/terms").json() if t["status"] == "Closed")
+    r = client.post("/api/v1/forecasts", json={"target_term_id": closed["term_id"]})
+    assert r.status_code == 422 and "closed" in r.json()["error"]["message"]
