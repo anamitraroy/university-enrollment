@@ -12,6 +12,12 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_json: bool = True
 
+    # API
+    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:8080"]
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+    search_similarity_threshold: float = 0.4
+
     @property
     def psycopg_dsn(self) -> str:
         """The same URL in the form libpq/psycopg expects (no SQLAlchemy driver suffix)."""

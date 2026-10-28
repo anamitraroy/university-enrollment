@@ -83,6 +83,8 @@ class Loader:
                 counts = {name: self._upsert(cur, spec, frames[name]) for name, spec in TABLES.items()}
                 self._sync_identity(cur)
                 self._copy_issues(cur, batch_id, issues)
+                # Same transaction: readers never see new core rows with stale analytics.
+                cur.execute("SELECT analytics.refresh_all()")
             self.conn.commit()
             return counts
         except Exception:

@@ -7,3 +7,5 @@ __pycache__/
 .venv/
 node_modules/
 dist/
+# Windows "downloaded from the internet" markers created when copying files into WSL
+*:Zone.Identifier

@@ -1,0 +1,140 @@
+import { useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useParams } from "react-router-dom";
+import { api } from "../api/client";
+import type { ProgramTermEnrollment } from "../api/types";
+import { BackToSearch } from "../components/BackToSearch";
+import { EnrollmentChart, type ChartDatum } from "../components/EnrollmentChart";
+import { StatTile } from "../components/StatTile";
+import { ErrorState, LoadingBlock } from "../components/States";
+import { fmtInt, relativeChange, termStatusLabel } from "../lib/format";
+import { NotFoundPage } from "./NotFoundPage";
+
+export function ProgramPage() {
+  const id = Number(useParams().id);
+  const valid = Number.isInteger(id) && id > 0;
+
+  const program = useQuery({ queryKey: ["program", id], queryFn: () => api.program(id), enabled: valid });
+  const history = useQuery({
+    queryKey: ["program", id, "enrollment"],
+    queryFn: () => api.programEnrollment(id),
+    enabled: valid,
+  });
+
+  useEffect(() => {
+    if (program.data) document.title = `${program.data.program_name} · Enrollment Insights`;
+  }, [program.data]);
+
+  if (!valid) return <NotFoundPage />;
+  if (program.isError) return <><BackToSearch /><ErrorState error={program.error} /></>;
+  if (program.isPending) return <><BackToSearch /><LoadingBlock label="Loading program" rows={4} /></>;
+
+  const p = program.data;
+  const totalStudents = Object.values(p.students_by_status).reduce((a, b) => a + b, 0);
+
+  return (
+    <>
+      <BackToSearch />
+      <header className="entity-head">
+        <div className="entity-code">{p.program_code}</div>
+        <h1>{p.program_name}</h1>
+        <div className="chips">
+          <span className="badge">{p.department.department_name}</span>
+          <span className="badge">{p.department.college_name}</span>
+          <span className="badge">{p.degree_level}</span>
+          <span className="badge">{p.required_credits} credits to graduate</span>
+          {p.status !== "Active" && <span className="badge warn">{p.status}</span>}
+        </div>
+      </header>
+
+      <section className="section tiles" aria-label="Students">
+        <StatTile label="Students in program" value={fmtInt(totalStudents)}
+          sub={Object.entries(p.students_by_status).map(([s, n]) => `${fmtInt(n)} ${s.toLowerCase()}`).join(" · ")} />
+        {history.isSuccess && <TermTiles terms={history.data.terms} />}
+      </section>
+
+      {history.isError && <ErrorState error={history.error} title="Enrollment history unavailable" />}
+      {history.isPending && <div className="section"><LoadingBlock label="Loading enrollment" /></div>}
+      {history.isSuccess && <ProgramHistory terms={history.data.terms} />}
+    </>
+  );
+}
+
+function TermTiles({ terms }: { terms: ProgramTermEnrollment[] }) {
+  const bySeq = new Map(terms.map((t) => [t.term_seq, t]));
+  const current = terms.find((t) => t.term_status === "Active") ?? terms[terms.length - 1];
+  const next = terms.find((t) => t.term_status === "Planning");
+  const prior = (t: ProgramTermEnrollment) => bySeq.get(t.term_seq - 2);
+  return (
+    <>
+      <StatTile
+        label={`Students taking courses · ${current.term_name}`}
+        value={fmtInt(current.active_students)}
+        sub={`${fmtInt(current.seats_taken)} course enrollments, ${fmtInt(current.credit_hours)} credit hours`}
+        change={relativeChange(current.active_students, prior(current)?.active_students)}
+        changeLabel={`vs ${prior(current)?.term_name ?? "last year"}`}
+      />
+      {next && (
+        <StatTile
+          label={`Registered so far · ${next.term_name}`}
+          value={fmtInt(next.demand)}
+          sub={`${fmtInt(next.waitlisted)} on waitlists`}
+          change={relativeChange(next.demand, prior(next)?.demand)}
+          changeLabel={`vs ${prior(next)?.term_name ?? "last year"} final`}
+        />
+      )}
+    </>
+  );
+}
+
+function ProgramHistory({ terms }: { terms: ProgramTermEnrollment[] }) {
+  const chartData: ChartDatum[] = terms.map((t) => ({
+    label: t.term_name,
+    termStatus: t.term_status,
+    primary: t.seats_taken,
+    secondary: t.waitlisted,
+    reference: null,
+    offered: true,
+  }));
+
+  return (
+    <>
+      <section className="section">
+        <EnrollmentChart
+          data={chartData}
+          title="Course enrollments by program students"
+          description="Seats taken and waitlist entries across all courses, for students in this program."
+          primaryLabel="Seats taken"
+          secondaryLabel="Waitlisted"
+        />
+      </section>
+
+      <section className="section card">
+        <div className="section-head"><h2>Term by term</h2></div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Term</th><th>Status</th><th className="num">Students</th><th className="num">Seats taken</th>
+                <th className="num">Waitlisted</th><th className="num">Dropped</th><th className="num">Credit hours</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...terms].reverse().map((t) => (
+                <tr key={t.term_id}>
+                  <td>{t.term_name}</td>
+                  <td>{termStatusLabel[t.term_status]}</td>
+                  <td className="num">{fmtInt(t.active_students)}</td>
+                  <td className="num">{fmtInt(t.seats_taken)}</td>
+                  <td className="num">{fmtInt(t.waitlisted)}</td>
+                  <td className="num">{fmtInt(t.dropped)}</td>
+                  <td className="num">{fmtInt(t.credit_hours)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  );
+}
