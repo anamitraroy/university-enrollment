@@ -29,6 +29,17 @@ class Settings(BaseSettings):
     db_max_overflow: int = 10
     search_similarity_threshold: float = 0.4
 
+    # Authentication
+    session_cookie_name: str = "enroll_session"
+    session_cookie_secure: bool = False          # set true when served over HTTPS
+    session_absolute_hours: int = 8
+    session_idle_minutes: int = 30
+    login_max_failures: int = 5
+    login_lockout_minutes: int = 15
+    admin_email: str = ""                        # bootstrap admin, created only if no users exist
+    admin_password: str = ""
+    admin_full_name: str = "Administrator"
+
     # Integration with the (mock) SIS
     sis_base_url: str = "http://localhost:9000"
     sis_api_token: str = ""

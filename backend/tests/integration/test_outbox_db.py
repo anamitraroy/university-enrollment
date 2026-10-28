@@ -101,12 +101,8 @@ def test_conflict_is_not_retried(conn, settings):
     assert _status(conn, row["outbox_id"])["attempts"] == 1
 
 
-def test_publish_is_idempotent_per_forecast(conn):
-    from fastapi.testclient import TestClient
-
-    from app.main import create_app
-
-    client = TestClient(create_app())
+def test_publish_is_idempotent_per_forecast(conn, admin_client):
+    client = admin_client
     run_id = client.post("/api/v1/forecasts", json={}).json()["forecast_run_id"]
     first = client.post(f"/api/v1/forecasts/{run_id}/publish")
     second = client.post(f"/api/v1/forecasts/{run_id}/publish")

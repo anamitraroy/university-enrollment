@@ -18,7 +18,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8",
-    "httpx2>=2.13",
+    "httpx2>=2.13",       # client used by starlette's TestClient (replaces httpx)
     "ruff>=0.6",
     "mypy>=1.11",
     "pandas-stubs",

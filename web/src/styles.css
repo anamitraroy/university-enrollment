@@ -239,3 +239,32 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .delivery { display: grid; gap: 6px; }
 .delivery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 14px; }
 @media (max-width: 640px) { .topbar { gap: 12px; } .topbar nav { gap: 12px; overflow-x: auto; } .brand { font-size: 0; gap: 0; } }
+
+/* ---------- auth ---------- */
+.auth-screen { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
+.auth-card {
+  width: 100%; max-width: 400px; display: grid; gap: 16px; padding: 28px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px;
+}
+.auth-card h1 { font-size: 22px; }
+.auth-brand { font-size: 15px; }
+.field { display: grid; gap: 6px; font-size: 14px; }
+.field > span:first-child { font-weight: 550; }
+.field input, .field select {
+  font: inherit; font-size: 15px; height: 42px; padding: 0 12px; width: 100%;
+  color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+}
+.field input:focus, .field select:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
+.input-row { display: flex; gap: 8px; align-items: center; }
+.input-row input { flex: 1; min-width: 0; font: inherit; height: 36px; padding: 0 10px; color: var(--text-primary);
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; font-family: ui-monospace, monospace; }
+.button.block { width: 100%; height: 42px; }
+.form-error { background: var(--critical-bg); color: var(--critical-ink); border-radius: 8px; padding: 10px 12px; font-size: 14px; }
+.form-success { background: var(--good-bg); color: var(--good-ink); border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-top: 12px; }
+.form-card { display: grid; gap: 14px; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 12px 0; }
+.form-actions { display: flex; align-items: flex-end; }
+.user-menu { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.user-name { text-decoration: none; font-size: 14px; display: inline-flex; gap: 8px; align-items: center; }
+.user-name:hover { text-decoration: underline; }
+@media (max-width: 760px) { .user-name { display: none; } }

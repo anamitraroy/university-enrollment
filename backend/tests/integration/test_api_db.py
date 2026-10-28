@@ -5,20 +5,11 @@ import pytest
 pytestmark = pytest.mark.db
 
 pytest.importorskip("fastapi")
-psycopg = pytest.importorskip("psycopg")
-from fastapi.testclient import TestClient  # noqa: E402
 
 
 @pytest.fixture(scope="module")
-def client():
-    from app.core.config import get_settings
-    from app.main import create_app
-
-    try:
-        psycopg.connect(get_settings().psycopg_dsn, connect_timeout=3).close()
-    except psycopg.OperationalError as exc:
-        pytest.skip(f"database not reachable: {exc}")
-    return TestClient(create_app())
+def client(admin_client):
+    return admin_client
 
 
 def test_ready_after_load(client):

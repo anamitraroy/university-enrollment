@@ -326,3 +326,16 @@ def course_forecast(conn: Connection, course_id: int) -> dict[str, Any] | None:
           AND r.forecast_run_id = (SELECT max(forecast_run_id) FROM analytics.forecast_run
                                    WHERE status = 'succeeded')"""), {"id": course_id}).mappings().first()
     return dict(row) if row else None
+
+
+def section_roster(conn: Connection, section_id: int) -> list[dict[str, Any]]:
+    _one(conn, "SELECT section_id FROM core.sections WHERE section_id = :id", "section", section_id, id=section_id)
+    return _rows(conn, """
+        SELECT e.enrollment_id, st.student_id, st.student_number, st.first_name, st.last_name, st.email,
+               p.program_name, st.degree_level, e.enrollment_status, e.enrollment_type, e.enrolled_at, e.final_grade
+        FROM core.enrollments e
+        JOIN core.students st ON st.student_id = e.student_id
+        JOIN core.programs p  ON p.program_id = st.program_id
+        WHERE e.section_id = :id
+        ORDER BY array_position(ARRAY['Enrolled','Completed','Waitlisted','Dropped'], e.enrollment_status),
+                 st.last_name, st.first_name""", id=section_id)

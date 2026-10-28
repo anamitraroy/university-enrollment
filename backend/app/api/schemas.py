@@ -353,3 +353,25 @@ class IntegrationSummary(Schema):
     failure: int
     success_rate: float | None
     avg_attempt_number: float | None
+
+
+# ---------------------------------------------------------------- roster (personal data)
+
+class RosterStudent(Schema):
+    enrollment_id: int
+    student_id: int
+    student_number: str
+    name: str
+    email: str
+    program_name: str
+    degree_level: str
+    enrollment_status: str
+    enrollment_type: str
+    enrolled_at: datetime
+    final_grade: str | None
+
+
+class SectionRoster(Schema):
+    section_id: int
+    masked: bool
+    students: list[RosterStudent]

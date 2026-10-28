@@ -134,6 +134,53 @@ On that evidence the AI proposed **testing** course-history models against a poo
 | Same key, different payload | 409, failed immediately, no retries |
 | Duplicates at the SIS | 6 plans stored under 6 distinct keys |
 
+## Phase 5: Day 3 (authentication, authorization, personal data)
+
+**My instruction:** "Make the login and authentication be an actual webpage with database and passwords and user creation. Not just jwt."
+
+The AI's design, and why:
+
+| Decision | Why |
+|---|---|
+| **Server-side sessions** in `auth.sessions`; the browser holds a random 256-bit token in an HttpOnly, SameSite=Strict cookie, and the database stores only its SHA-256 | Logout, deactivation and password changes revoke access immediately (a stateless JWT can't be revoked before it expires). A database leak doesn't expose usable tokens. |
+| **scrypt** password hashing (Python standard library), with a self-describing format so hashes are upgraded at the next login | Memory-hard and OWASP-recommended; no native dependency, so it could be tested in the sandbox |
+| **CSRF token per session**, required on every POST and PATCH | Stops other sites from making a signed-in browser change things |
+| **Lockout** after 5 failures for 15 minutes, plus an nginx limit of 10 sign-ins per minute per IP; one generic error message; a dummy hash checked for unknown accounts | Slows password guessing without revealing which emails exist, either by message or by timing |
+| **Idle (30 min) and absolute (8 h) session expiry** | Limits the damage from an unattended or stolen session |
+| **Temporary passwords**: the bootstrap admin, new users and reset passwords must be changed at first sign-in, and the API enforces it | An admin never knows a user's real password |
+| **Length-first password policy** (minimum 12, no composition rules, block common passwords and the email name) | Follows NIST SP 800-63B |
+| **Roles: admin and analyst.** Only admins publish to the SIS, retry deliveries, manage users and read the security log | Least privilege |
+| **Student roster:** masked for analysts; full for admins, and every admin view is written to the audit log | Personal data shown only to those who need it, and every view is accountable |
+| **Audit log** of sign-ins, failures, lockouts, password changes, user changes and personal-data views | Supports security review and troubleshooting |
+| **Content-Security-Policy and security headers** in nginx | Limits the impact of any script-injection bug |
+| **Admin safeguards:** you can't remove your own admin access, and the last active admin can't be removed | Prevents locking everyone out |
+
+**Generated:**
+- migration `0004` (`auth` schema)
+- `app/auth/` (passwords, service, bootstrap)
+- `app/api/auth.py` (sign-in, sign-out, current user, change password; user admin; audit; route guards)
+- `app/api/privacy.py`, and the roster endpoint
+- the API protected at router level
+- React: session context, sign-in page, forced and voluntary password change, account page, Users page (create, role, activate/deactivate, reset, security log), user menu, admin-only controls, roster on the section page
+- tests: 2 new unit tests; 10 new database tests (generic errors, cookie flags, CSRF, lockout, forced change, sign-out, role checks, masking and audit, user lifecycle); test users are deleted afterwards
+
+**Verified in the sandbox against Postgres:**
+- migration 0004 up, down and up
+- hashing takes about 70 ms
+- policy rejections work
+- lockout and the counter reset after the lock expires
+- unknown email and wrong password give the same result
+- idle expiry
+- password change keeps the current session and revokes the others
+- deactivation revokes sessions
+- self-demotion is blocked
+- reset forces a change
+- sign-out
+- raw tokens are never stored
+- the audit trail is complete
+
+The frontend was checked with esbuild and with a partial TypeScript check against library stand-ins.
+
 ---
 
 ## Architecture help

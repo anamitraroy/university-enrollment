@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.middleware import REQUEST_ID_HEADER
-from app.core.errors import NotFoundError
+from app.core.errors import AppError, NotFoundError
 from app.core.logging import get_logger
 
 log = get_logger("api")
@@ -18,9 +18,10 @@ _CODES = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_f
           503: "unavailable"}
 
 
-def _body(request: Request, status: int, message: str, details: Any = None) -> JSONResponse:
+def _body(request: Request, status: int, message: str, details: Any = None, code: str | None = None) -> JSONResponse:
     request_id = getattr(request.state, "request_id", None)
-    error: dict[str, Any] = {"code": _CODES.get(status, "error"), "message": message, "request_id": request_id}
+    error: dict[str, Any] = {"code": code or _CODES.get(status, "error"), "message": message,
+                             "request_id": request_id}
     if details is not None:
         error["details"] = details
     headers = {REQUEST_ID_HEADER: request_id} if request_id else None
@@ -28,6 +29,10 @@ def _body(request: Request, status: int, message: str, details: Any = None) -> J
 
 
 def register_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(AppError)
+    async def app_error(request: Request, exc: AppError) -> JSONResponse:
+        return _body(request, exc.status, exc.message, exc.details, exc.code)
+
     @app.exception_handler(NotFoundError)
     async def not_found(request: Request, exc: NotFoundError) -> JSONResponse:
         return _body(request, 404, str(exc))

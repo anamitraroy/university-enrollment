@@ -5,6 +5,8 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import repository as repo
+from app.api.auth import Admin, User, request_context, require_user
+from app.api.privacy import mask_email, mask_name, mask_student_number
 from app.api.schemas import (
     CourseDetail,
     CourseEnrollment,
@@ -22,10 +24,12 @@ from app.api.schemas import (
     Readiness,
     SearchResponse,
     SectionDetail,
+    SectionRoster,
     SectionSummary,
     Term,
     TermTrend,
 )
+from app.auth.service import audit
 from app.core.config import get_settings
 from app.db import get_connection, get_engine
 from app.forecast.service import ForecastInputError, run_forecast
@@ -34,7 +38,8 @@ from app.integration import outbox
 Db = Annotated[Connection, Depends(get_connection)]
 
 ops = APIRouter(tags=["operations"])
-api = APIRouter(prefix="/api/v1")
+# Every /api/v1 route requires a signed-in user (with a current password); some also require admin.
+api = APIRouter(prefix="/api/v1", dependencies=[Depends(require_user)])
 
 
 @ops.get("/health", response_model=Health, summary="Liveness: the process is up")
@@ -155,7 +160,7 @@ def course_forecast(course_id: int, conn: Db) -> dict | None:
 
 @api.post("/forecasts/{run_id}/publish", response_model=OutboxEntry, status_code=202, tags=["integration"],
           summary="Queue this forecast for delivery to the SIS (202 queued; 200 if already queued)")
-def publish_forecast(run_id: int, request: Request, response: Response, conn: Db) -> dict:
+def publish_forecast(run_id: int, request: Request, response: Response, admin: Admin, conn: Db) -> dict:
     try:
         row, created = outbox.enqueue_forecast_publication(
             conn, run_id, getattr(request.state, "request_id", None), get_settings().outbox_max_attempts)
@@ -179,7 +184,7 @@ def outbox_entries(conn: Db, limit: Annotated[int, Query(ge=1, le=200)] = 50) ->
 
 @api.post("/integrations/outbox/{outbox_id}/retry", response_model=OutboxEntry, tags=["integration"],
           summary="Give a failed delivery another round of attempts")
-def retry_outbox(outbox_id: int, conn: Db) -> dict:
+def retry_outbox(outbox_id: int, admin: Admin, conn: Db) -> dict:
     try:
         return outbox.retry_failed(conn, outbox_id, get_settings().outbox_max_attempts)
     except outbox.OutboxStateError as exc:
@@ -201,3 +206,23 @@ def integration_events(
          summary="Outcome counts per source and target system")
 def integration_summary(conn: Db) -> list[dict]:
     return outbox.event_summary(conn)
+
+
+@api.get("/sections/{section_id}/students", response_model=SectionRoster, tags=["sections"],
+         summary="Section roster. Names, emails and student numbers are masked unless you are an admin; "
+                 "admin views are recorded in the audit log")
+def section_students(section_id: int, request: Request, user: User, conn: Db) -> dict:
+    rows = repo.section_roster(conn, section_id)
+    students = []
+    for r in rows:
+        name = f"{r['first_name']} {r['last_name']}"
+        students.append({**r,
+                         "name": name if user.is_admin else mask_name(r["first_name"], r["last_name"]),
+                         "email": r["email"] if user.is_admin else mask_email(r["email"]),
+                         "student_number": r["student_number"] if user.is_admin
+                         else mask_student_number(r["student_number"])})
+    if user.is_admin:
+        audit(conn, "pii.roster_viewed", request_context(request, user),
+              {"section_id": section_id, "students": len(students)})
+        conn.commit()
+    return {"section_id": section_id, "masked": not user.is_admin, "students": students}

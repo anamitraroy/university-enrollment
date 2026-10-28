@@ -60,6 +60,7 @@ export function SectionPage() {
         <Programs s={s} />
       </div>
 
+      <Roster sectionId={s.section_id} />
       <Engagement s={s} />
       <DataQuality s={s} />
     </>
@@ -170,6 +171,50 @@ function DataQuality({ s }: { s: SectionDetail }) {
             </li>
           ))}
         </ul>
+      )}
+    </section>
+  );
+}
+
+function Roster({ sectionId }: { sectionId: number }) {
+  const roster = useQuery({ queryKey: ["section", sectionId, "students"], queryFn: () => api.sectionStudents(sectionId) });
+  return (
+    <section className="section card" aria-labelledby="roster-h">
+      <div className="section-head">
+        <h2 id="roster-h">Students</h2>
+        {roster.data && (
+          <span className="muted">
+            {roster.data.masked
+              ? "Names, emails and student numbers are masked for analysts."
+              : "Full details: your view is recorded in the security log."}
+          </span>
+        )}
+      </div>
+      {roster.isPending && <LoadingBlock label="Loading students" />}
+      {roster.isError && <ErrorState error={roster.error} />}
+      {roster.isSuccess && roster.data.students.length === 0 && <EmptyState>No students in this section.</EmptyState>}
+      {roster.isSuccess && roster.data.students.length > 0 && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Student</th><th>Number</th><th>Email</th><th>Program</th><th>Status</th><th>Type</th>
+                <th>Grade</th></tr>
+            </thead>
+            <tbody>
+              {roster.data.students.map((st) => (
+                <tr key={st.enrollment_id} className={st.enrollment_status === "Dropped" ? "dim" : undefined}>
+                  <td>{st.name}</td>
+                  <td><code>{st.student_number}</code></td>
+                  <td>{st.email}</td>
+                  <td>{st.program_name}</td>
+                  <td>{st.enrollment_status}</td>
+                  <td>{st.enrollment_type}</td>
+                  <td>{st.final_grade ?? "–"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   );

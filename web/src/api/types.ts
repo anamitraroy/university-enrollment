@@ -323,3 +323,55 @@ export interface IntegrationSummary {
   success_rate: number | null;
   avg_attempt_number: number | null;
 }
+
+// ---------------------------------------------------------------- auth and users
+
+export type Role = "admin" | "analyst";
+
+export interface User {
+  user_id: number;
+  email: string;
+  full_name: string;
+  role: Role;
+  is_active: boolean;
+  must_change_password: boolean;
+  last_login_at: string | null;
+  created_at: string;
+  is_locked: boolean;
+}
+
+export interface Me {
+  user: User;
+  csrf_token: string;
+}
+
+export interface AuditEntry {
+  audit_id: number;
+  at: string;
+  user_id: number | null;
+  email: string | null;
+  action: string;
+  detail: Record<string, unknown>;
+  ip: string | null;
+  request_id: string | null;
+}
+
+export interface RosterStudent {
+  enrollment_id: number;
+  student_id: number;
+  student_number: string;
+  name: string;
+  email: string;
+  program_name: string;
+  degree_level: string;
+  enrollment_status: string;
+  enrollment_type: string;
+  enrolled_at: string;
+  final_grade: string | null;
+}
+
+export interface SectionRoster {
+  section_id: number;
+  masked: boolean;
+  students: RosterStudent[];
+}

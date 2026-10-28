@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import type { OutboxEntry } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
 import { DeliveryBadge } from "./Badges";
 import { ErrorState } from "./States";
 
@@ -10,6 +11,7 @@ const ACTIVE = new Set(["pending", "in_flight"]);
 /** Publish a forecast run to the SIS and follow its delivery live. */
 export function PublishPanel({ runId, termName }: { runId: number; termName: string }) {
   const queryClient = useQueryClient();
+  const { isAdmin } = useAuth();
   const key = ["forecast", runId, "publication"];
   const publication = useQuery({
     queryKey: key,
@@ -29,7 +31,7 @@ export function PublishPanel({ runId, termName }: { runId: number; termName: str
   });
 
   const entry = publication.data;
-  const canPublish = !entry && !publish.isPending;
+  const canPublish = isAdmin && !entry && !publish.isPending;
 
   return (
     <section className="section card publish" aria-labelledby="publish-h">
@@ -49,8 +51,10 @@ export function PublishPanel({ runId, termName }: { runId: number; termName: str
       {entry && <DeliveryStatus entry={entry} />}
       {!entry && !publish.isPending && (
         <p className="muted" style={{ margin: 0 }}>
-          Not published yet. Delivery runs in the background with automatic retries, so publishing never waits on
-          the SIS.
+          Not published yet.{" "}
+          {isAdmin
+            ? "Delivery runs in the background with automatic retries, so publishing never waits on the SIS."
+            : "Only administrators can publish to the SIS."}
         </p>
       )}
     </section>

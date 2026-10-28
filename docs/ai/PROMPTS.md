@@ -102,3 +102,17 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 > Go ahead *(confirming the plan for the external-system integration)*
 
 *Result:* mock SIS, transactional outbox, retrying worker, publish button and Integrations page (phase 4).
+
+**Prompt 16** *[pasted test output]*
+> Got this warning … StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated
+
+*Result:* the dev dependency was switched to `httpx2` ([`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md) item 7).
+
+---
+
+## 6. Day 3
+
+**Prompt 17**
+> Go ahead. Make the login and authentication be an actual webpage with database and passwords and user creation. Not just jwt.
+
+*Result:* database-backed users and server-side sessions, a sign-in page, user administration, roles, masking of student data, and an audit log ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 5). This changed the original plan, which was a JWT with two seeded users: a material change I asked for.

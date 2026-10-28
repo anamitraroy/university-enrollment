@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { IntegrationSummary, OutboxEntry } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
 import { DeliveryBadge, ResultBadge } from "../components/Badges";
 import { EmptyState, ErrorState, LoadingBlock } from "../components/States";
 import { fmtInt, fmtPct } from "../lib/format";
@@ -82,6 +83,7 @@ function Summary() {
 
 function Outbox({ selected, onSelect }: { selected?: number; onSelect: (id?: number) => void }) {
   const queryClient = useQueryClient();
+  const { isAdmin } = useAuth();
   const outbox = useQuery({ queryKey: ["integrations", "outbox"], queryFn: api.outbox, refetchInterval: LIVE_MS });
   const retry = useMutation({
     mutationFn: (id: number) => api.retryOutbox(id),
@@ -124,7 +126,7 @@ function Outbox({ selected, onSelect }: { selected?: number; onSelect: (id?: num
                     <button type="button" className="button secondary small" onClick={() => onSelect(o.outbox_id)}>
                       Attempts
                     </button>
-                    {o.status === "failed" && (
+                    {o.status === "failed" && isAdmin && (
                       <button type="button" className="button small" disabled={retry.isPending}
                         onClick={() => retry.mutate(o.outbox_id)}>Retry</button>
                     )}

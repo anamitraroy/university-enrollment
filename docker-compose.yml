@@ -28,7 +28,8 @@ services:
 
   migrate:
     <<: *backend
-    command: ["alembic", "upgrade", "head"]
+    # Schema first, then the first admin account (only if there are no users yet).
+    command: ["sh", "-c", "alembic upgrade head && python -m app.auth.bootstrap"]
     depends_on:
       db:
         condition: service_healthy

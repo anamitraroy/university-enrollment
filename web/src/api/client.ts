@@ -8,6 +8,11 @@ import type {
   IntegrationEvent,
   IntegrationSummary,
   OutboxEntry,
+  AuditEntry,
+  Role,
+  Me,
+  SectionRoster,
+  User,
   ProgramDetail,
   ProgramEnrollment,
   SearchResponse,
@@ -24,6 +29,8 @@ export class ApiError extends Error {
     readonly status: number,
     message: string,
     readonly requestId: string | null,
+    readonly code: string | null = null,
+    readonly details: unknown = null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -31,8 +38,23 @@ export class ApiError extends Error {
 }
 
 type Params = Record<string, string | number | undefined>;
+type Method = "GET" | "POST" | "PATCH";
 
-async function request<T>(method: "GET" | "POST", path: string, params?: Params, body?: unknown): Promise<T> {
+// The session cookie is HttpOnly (scripts cannot read it); the CSRF token comes from /auth/me or
+// /auth/login and is sent back on every state-changing request.
+let csrfToken: string | null = null;
+let onUnauthenticated: (() => void) | null = null;
+
+export function setCsrfToken(token: string | null) {
+  csrfToken = token;
+}
+
+/** Called when any request finds the session gone (expired, revoked), so the app can show sign-in. */
+export function setUnauthenticatedHandler(handler: (() => void) | null) {
+  onUnauthenticated = handler;
+}
+
+async function request<T>(method: Method, path: string, params?: Params, body?: unknown): Promise<T> {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params ?? {})) {
     if (value !== undefined && value !== "") query.set(key, String(value));
@@ -40,11 +62,16 @@ async function request<T>(method: "GET" | "POST", path: string, params?: Params,
   const qs = query.toString();
   const url = `/api/v1${path}${qs ? `?${qs}` : ""}`;
 
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (method !== "GET" && csrfToken) headers["X-CSRF-Token"] = csrfToken;
+
   let response: Response;
   try {
     response = await fetch(url, {
       method,
-      headers: { Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+      headers,
+      credentials: "same-origin",
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -54,19 +81,26 @@ async function request<T>(method: "GET" | "POST", path: string, params?: Params,
   const requestId = response.headers.get("X-Request-ID");
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
+    let code: string | null = null;
+    let details: unknown = null;
     try {
-      const body = await response.json();
-      message = body?.error?.message ?? message;
+      const err = (await response.json())?.error;
+      message = err?.message ?? message;
+      code = err?.code ?? null;
+      details = err?.details ?? null;
     } catch {
       /* non-JSON error body (e.g. proxy error page) */
     }
-    throw new ApiError(response.status, message, requestId);
+    if (response.status === 401 && code === "unauthenticated" && onUnauthenticated) onUnauthenticated();
+    throw new ApiError(response.status, message, requestId, code, details);
   }
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
 const get = <T,>(path: string, params?: Params) => request<T>("GET", path, params);
 const post = <T,>(path: string, body: unknown) => request<T>("POST", path, undefined, body);
+const patch = <T,>(path: string, body: unknown) => request<T>("PATCH", path, undefined, body);
 
 export const api = {
   terms: () => get<Term[]>("/terms"),
@@ -92,4 +126,20 @@ export const api = {
   integrationEvents: (source: "app" | "dataset" | "all", outboxId?: number, limit = 100) =>
     get<IntegrationEvent[]>("/integrations/events", { source, outbox_id: outboxId, limit }),
   integrationSummary: () => get<IntegrationSummary[]>("/integrations/summary"),
+  sectionStudents: (id: number) => get<SectionRoster>(`/sections/${id}/students`),
+
+  // auth
+  me: () => get<Me>("/auth/me"),
+  login: (email: string, password: string) => post<Me>("/auth/login", { email, password }),
+  logout: () => post<void>("/auth/logout", {}),
+  changePassword: (current_password: string, new_password: string) =>
+    post<Me>("/auth/change-password", { current_password, new_password }),
+
+  // user administration (admin only)
+  users: () => get<User[]>("/users"),
+  createUser: (body: { email: string; full_name: string; role: Role; password: string }) => post<User>("/users", body),
+  updateUser: (id: number, body: { role?: Role; is_active?: boolean; full_name?: string }) =>
+    patch<User>(`/users/${id}`, body),
+  resetPassword: (id: number, password: string) => post<User>(`/users/${id}/reset-password`, { password }),
+  audit: (limit = 100) => get<AuditEntry[]>("/audit", { limit }),
 };

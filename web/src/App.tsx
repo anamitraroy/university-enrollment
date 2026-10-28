@@ -1,14 +1,32 @@
 import { NavLink, Route, Routes } from "react-router-dom";
+import { useAuth } from "./auth/AuthContext";
+import { ErrorState, LoadingBlock } from "./components/States";
+import { AccountPage } from "./pages/AccountPage";
+import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { CoursePage } from "./pages/CoursePage";
 import { ForecastPage } from "./pages/ForecastPage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
+import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { ProgramPage } from "./pages/ProgramPage";
 import { SearchPage } from "./pages/SearchPage";
 import { SectionPage } from "./pages/SectionPage";
 import { TrendsPage } from "./pages/TrendsPage";
+import { UsersPage } from "./pages/UsersPage";
 
 export function App() {
+  const auth = useAuth();
+
+  if (auth.status === "loading") {
+    return <main><LoadingBlock label="Checking your session" rows={2} /></main>;
+  }
+  if (auth.status === "error") {
+    return <main><ErrorState error={auth.error} title="Cannot reach the server" /></main>;
+  }
+  // Signed out: the sign-in page is shown at whatever URL was requested, which then loads after sign-in.
+  if (auth.status === "signed_out" || !auth.user) return <LoginPage />;
+  if (auth.user.must_change_password) return <ChangePasswordPage forced />;
+
   return (
     <>
       <header className="topbar">
@@ -21,7 +39,15 @@ export function App() {
           <NavLink to="/trends">Trends</NavLink>
           <NavLink to="/forecast">Forecast</NavLink>
           <NavLink to="/integrations">Integrations</NavLink>
+          {auth.isAdmin && <NavLink to="/admin/users">Users</NavLink>}
         </nav>
+        <div className="user-menu">
+          <NavLink to="/account" className="user-name" title={auth.user.email}>
+            {auth.user.full_name}
+            <span className="badge">{auth.isAdmin ? "Admin" : "Analyst"}</span>
+          </NavLink>
+          <button type="button" className="button secondary small" onClick={() => auth.signOut()}>Sign out</button>
+        </div>
       </header>
       <main>
         <Routes>
@@ -32,6 +58,8 @@ export function App() {
           <Route path="/trends" element={<TrendsPage />} />
           <Route path="/forecast" element={<ForecastPage />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
+          <Route path="/account" element={<AccountPage />} />
+          <Route path="/admin/users" element={<UsersPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </main>
