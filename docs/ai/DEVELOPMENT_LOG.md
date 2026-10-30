@@ -226,6 +226,169 @@ PromQL validation was left to CI, because `promtool` isn't available offline.
 
 ---
 
+## Phase 8: browser smoke test (after the 3-day build)
+
+**My instruction:** add back item 2 of the scope cut: a Playwright end-to-end test of the demo path, run in CI.
+
+**Generated:**
+- `e2e/`: Playwright 1.47.2 config and 6 serial tests in Chromium: sign-in required and wrong password refused; fuzzy search, course page and section drill-down with an unmasked roster; trends and ops; run a forecast, publish it, wait for SIS delivery and its attempt log; analyst masking, no publish button and no user admin; sign-out ends the session.
+- `e2e/Dockerfile`: the official Playwright image (browsers preinstalled), run as its unprivileged user, so no local Node or browsers are needed.
+- Backend: `set_password()` in the auth service, and an `ensure-user` CLI command that creates or updates an account with a ready-to-use password (`--ready`) or a temporary one.
+- Compose: an `e2e` service in an opt-in profile, on the compose network, writing to `e2e/results`.
+- Makefile: `make e2e` generates a random password, (re)creates `e2e-admin` and `e2e-analyst` with it, and runs the suite.
+- CI: an `e2e` job starts the stack with `SIS_FAILURE_RATE=0`, waits for `/ready`, runs `make e2e`, and on failure prints service logs and uploads the report, traces, screenshots and videos.
+- Docs: README commands and layout, DECISIONS §8 and §9, RUNBOOK.
+
+**Checked in the sandbox:**
+- `ensure-user` against Postgres: password set, not marked temporary, failed-login counter cleared, old sessions revoked; `reset-password` still sets a temporary one
+- `playwright test --list` loads the config and lists all 6 tests (with the locally installed Playwright)
+- the spec type-checks with `tsc --strict`
+- every heading, label, region and message the tests look for exists in the frontend source
+
+The suite itself was not run here (no Docker daemon); the CI job is its first real run.
+
+**Design choices the AI made:**
+- **One sign-in per role:** nginx allows a burst of 5 sign-ins per minute, so later tests copy the session cookie instead of signing in again.
+- **Dedicated accounts with a fresh random password each run:** the suite never needs the bootstrap admin's password, and nothing secret is stored.
+- **`SIS_FAILURE_RATE=0` in CI:** the publish test checks the happy path deterministically; retries and failures are covered by the database tests.
+- **Serial tests:** later tests depend on state from earlier ones (a section link, a fresh forecast run).
+
+---
+
+## Phase 9: generated API types and blocking mypy (after the 3-day build)
+
+**My instruction:** add back items 3 and 4 of the scope cut: generate the frontend's API types instead of writing them by hand, and make mypy blocking in CI.
+
+**Generated:**
+- `backend/app/api/typescript.py`: converts the Pydantic models to TypeScript through Pydantic's JSON schema (the same schema FastAPI publishes). Named unions for the Literal aliases (`TermStatus`, `RiskFlag`, `OutboxStatus`, `RunStatus`, `Role`), JSDoc from docstrings and field descriptions, `--check` mode for CI.
+- `web/src/api/schema.gen.ts` (generated, committed); `types.ts` now only re-exports it and adds two client-only names.
+- Contract tightened so the generated types are as precise as the hand-written ones: typed models for the forecast backtest and the three Ops endpoints (previously untyped dicts), `TermStatus` instead of `str` for every term status, auth models moved into `schemas.py`, and a `Schema` base whose response fields are always required.
+- Tests: a database test that the three Ops endpoints return payloads matching their new models; converter cases, the required/optional rule per direction, a guard that response models use the `Schema` base, the committed file is current, every OpenAPI schema is exported.
+- mypy: strict settings and the Pydantic plugin in `pyproject.toml`, `types-openpyxl` added, `continue-on-error` removed from CI, `make lint` runs ruff, mypy and the drift check.
+- Docs: README, DECISIONS §1, §8 and §9, RUNBOOK.
+
+**Checked in the sandbox:**
+- the frontend type-checks against the generated types (with stand-in declarations for React and the other libraries)
+- a canary confirmed the checker really sees the generated types
+- the new response models validate every real payload from the local Postgres: Ops summary, the recent load batches, 501 data-quality samples, all 7 succeeded forecast runs
+- mypy passes with strict settings and the Pydantic plugin for the libraries installed here
+- generator tests pass; ruff passes
+
+FastAPI, SQLAlchemy, structlog, prometheus-client and pandas-stubs could not be installed here, so mypy's first run with all library types is `make lint` or CI.
+
+**Design choices the AI made:**
+- **Generate from the models, not from a running server:** same schema as OpenAPI, no Node step in the backend job, works offline; a test ties it back to the OpenAPI document.
+- **Committed generated file plus a drift check:** the frontend build never depends on the backend being up, and reviewers see contract changes in the diff.
+- **`warn_return_any` off:** database rows and pandas scalars are `Any` by nature; turning it on would mean casts everywhere without catching real bugs.
+
+---
+
+## Phase 10: LMS sync, frontend tests, load test (after the 3-day build)
+
+**My instruction:** add back items 5 to 7 of the scope cut.
+
+**Generated: item 5, inbound sync from an LMS**
+- `mock-lms/`: a second external system (standard library only). It reads its own copy of the roster from the workbook (a minimal `.xlsx` reader), records new activity for students in Active-term sections every few seconds, and serves a cursor-paginated feed. It injects 5xx, 429 with Retry-After, repeated events and bad events (unknown student, section or activity type), all changeable at runtime; `/admin/burst` adds a backlog.
+- Migration `0005`: `source`, `external_id` and `received_at` on `core.student_activity`, a separate id range for LMS rows enforced by check constraints, `integration.sync_state` (cursor and health) and `integration.inbound_rejects`.
+- `app/integration/lms_sync.py`: maps LMS identifiers to ours, validates, stores the page and moves the cursor in one transaction, rejects bad events with a reason, backs off with the SIS worker's policy, logs each page in `integration.events`, and runs under an advisory lock. Runs as its own `lms-sync` service; `make lms-sync` and an admin **Sync now** run it on demand.
+- ETL: workbook activity rows are tagged `source = 'dataset'` and their ids validated below the LMS range.
+- API: `GET /integrations/lms`, `POST /integrations/lms/sync` (admin, audited); the Ops snapshot gained an `lms` section.
+- UI: an *LMS activity sync* panel on Integrations (health tiles, latest rejects, Sync now), a *System* column in the attempt log, an LMS tile on Ops.
+- Monitoring: 3 metrics, 3 alert rules (`LmsSyncStale`, `LmsSyncFailing`, `LmsRejectsHigh`), an *LMS activity sync* row on the dashboard.
+- Tests: unit tests for mapping and every reject reason; database tests with a scripted LMS that park the real sync service and restore its state afterwards.
+
+**Generated: item 6, frontend tests**
+- Vitest, Testing Library and jsdom; tests for the formatting helpers, the sync-result text, the API client, badges, stat tiles, the auth provider (including a regression test for the sign-out bug the e2e test found) and the sign-in page.
+- `make web-test` runs them in Docker (a `test` stage in `web/Dockerfile`); CI runs `npm test` before the build.
+
+**Generated: item 7, load test**
+- `load/api.js` (k6): the read path through nginx, one shared session, think time, thresholds on error rate and per-endpoint p95, and a compact per-endpoint summary without external k6 libraries.
+- `make load` creates `load-analyst@example.edu` with a fresh random password and runs k6 in Docker on the compose network; CI runs a 20-second version with looser limits after the browser test.
+
+**Checked in the sandbox:**
+- the mock LMS's roster reader against pandas: the same 205 active enrollments
+- migration 0005 up, down and up on the local Postgres, with the 8,000 workbook rows untouched
+- the sync against the mock LMS running locally: a 450-event backlog in 3 pages, rejects by reason, repeats counted as duplicates, 503/500/429 back off on the same cursor (Retry-After honored) and recover, a held lock returns *busy*, a crash after the insert keeps nothing from the page, the id-range check rejects a bad row
+- the new database tests, run through the local stand-in: all pass and leave nothing behind
+- the new response models against the real payloads; regenerated TypeScript types; the frontend type-checks
+- the pure frontend tests (21) with a small local runner; the component tests type-check but could only run with real Vitest
+- the k6 script's options and summary with stand-ins for the k6 modules
+- every metric used by the new alerts and panels exists; no dashboard panels overlap; all 7 architecture diagrams render
+- ruff and mypy pass
+
+Not run here: Docker builds, the services together, Vitest itself, k6 itself.
+
+**Design choices the AI made:**
+- **Pull, not webhooks:** the most common LMS integration shape, and it shows paging, cursors and backoff; webhooks are noted as the next step with this pull kept for reconciliation.
+- **LMS identifiers, not ours, in the feed:** makes the mapping and quarantine real instead of trivially passing ids through.
+- **The load test signs in once:** the nginx sign-in limit would otherwise dominate the results.
+- **Component tests mock the API module, not `fetch`,** except the session-expiry test, which uses the real request function to cover the path from a 401 to the sign-in page.
+
+---
+
+## Phase 11: API keys for programmatic access
+
+**My instruction:** let scripts request data from the API instead of the GUI. I chose API keys, with personal data handled as in the GUI.
+
+**Generated:**
+- Migration `0006`: `auth.api_keys`: owner, name, public prefix, SHA-256 of the key, scope, mandatory expiry (≤ 366 days, enforced by a check), last use (time and IP), revocation with a reason.
+- `app/auth/api_keys.py`: key generation (`eik_` + 8-character prefix + 43-character secret), create (at most 20 active per user), list, revoke (owner, or any key for admins; other users' keys look like 404), resolve (usage written at most once a minute).
+- Guards (`app/api/auth.py`): one `authenticate` dependency accepts a browser session or a Bearer key. An Authorization header always wins, so a bad key is 401, never a fallback to the cookie. Read keys may only GET. Keys need the owner to be active with a current password. Key, user and audit administration, `/auth/me` and sign-out are session-only. A new `/auth/whoami` works with both. The OpenAPI document declares the scheme, so `/api/docs` has an *Authorize* button.
+- Deactivating a user and an admin's password reset revoke the user's keys.
+- nginx: 20 requests a second per key (bursts of 40), keyed by the public prefix; requests without a key aren't counted. CI now validates the nginx config with `nginx -t`.
+- UI: an *API keys* panel on Account (create with name, scope and expiry; the key shown once with Copy; list by prefix with last use and status; revoke; admins can view everyone's).
+- Ops: active keys in the snapshot and as a metric.
+- Tests: guard unit tests (identity, scope, malformed keys, session-only routes, OpenAPI scheme, key format); database tests (shown once, scopes, owner's role and masking, session-only areas, no cookie fallback, revocation by owner and admin, deactivation and reset, validation, audit); component tests for the panel.
+- Docs: a README section with curl and Python examples, DECISIONS §5, RUNBOOK (leaked key, 429s), ARCHITECTURE (ER diagram), OVERVIEW.
+
+**Checked in the sandbox:**
+- migration 0006 up, down and up on the local Postgres
+- the key service against it: the format, only the hash stored, resolve and last use, wrong and malformed keys, validation, expiry, the other-user protection, owner revocation, deactivation and reset revoking keys (and reactivation not reviving them), the 20-key limit, the admin listing, audit entries, the response model, the Ops count
+- ruff, mypy, regenerated TypeScript types, the frontend type check, all diagrams render
+
+Not run here: the FastAPI guards and endpoints, the nginx config, the component tests.
+
+**Design choices the AI made:**
+- **Keys, not OAuth:** right for personal scripts and BI tools; OAuth client credentials through the institution's identity provider are the production step for service-to-service access.
+- **Session-only administration:** a leaked key can read what its owner can, but can't mint more keys, change accounts or erase its tracks.
+- **Prefix-keyed rate limit:** limits per key without putting secrets into nginx memory.
+
+---
+
+## Phase 12: monitoring as checked code
+
+**My instruction:** commit the dashboard generator, and add the metric check the overview had claimed.
+
+**Generated:**
+- `ops/grafana/make_dashboard.py`: the generator, moved from the AI's workspace into the repository, with `--check` and `--stdout` modes; `make dashboard` regenerates the JSON. It now also plots active API keys, the one exported metric nothing used.
+- `ops/check_metrics.py`: every metric used by an alert expression or a panel query must be exported by `backend/app/metrics.py` (allowing Prometheus's `_total`, `_bucket` and similar suffixes); it also lists exported metrics that nothing uses. Standard library only.
+- `make lint` and CI run both checks; CI's ruff run now covers `mock-lms/` and `ops/`.
+- Docs: README, DECISIONS §7, OVERVIEW §10 (the corrected CI claim, and a section on how Prometheus and Grafana fit in and how to extend them).
+
+**Checked in the sandbox:**
+- the moved generator reproduces the committed JSON byte for byte before the new line was added
+- the metric check passes on the repository and fails, naming the alert, when a metric in a rule is renamed
+- its first version missed metrics declared in a table the collector loops over (the sign-in gauges); it now reads every quoted metric name
+- ruff passes
+
+---
+
+## Phase 13: documentation audit
+
+**My instruction:** check the Markdown files for claims that are overstated or out of line with the code.
+
+**How the AI checked:** every number and behavioral claim in the README, OVERVIEW, ARCHITECTURE, DECISIONS, RUNBOOK and AI_USAGE was traced to the code or configuration, and the data figures were recomputed:
+- from the local Postgres: fill rates, over- and under-filled sections, grade/score mismatch, activity outside term, view indexes, row counts per sheet
+- from the forecast engine on the real data: correlations, demand per section, course history, backtest WAPEs, interval coverage, the Fall 2026 check
+
+Confirmed as written: the forecasting figures (16.6% / 36.4% / 37.6% WAPE, 79.8% coverage, 626 vs 628, correlations 0.90 / 0.04 / −0.11, 19 ± 4 per section, no course in all 6 terms, 16 once), the data-quality shares (77.8%, 90.2%), 11 and 44 of 240 sections, about 16,000 rows in 10 sheets, the security parameters, the search behavior, the alert and panel counts, the test counts, the mock systems' behavior.
+
+Corrected: items 35 to 42 in [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md), including one code fix (user ids in the access log).
+
+Not re-checked: the dated records (PROGRESS.md and the earlier phases of this log), which describe the project as it was at the time.
+
+---
+
 ## Architecture help
 
 | Topic | What the AI proposed | Why I kept it |

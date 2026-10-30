@@ -182,7 +182,8 @@ ENROLLMENTS = TableSpec(
 STUDENT_ACTIVITY = TableSpec(
     name="student_activity", sheet="Student_Activity", target="core.student_activity", pk="activity_id",
     columns=(
-        Column("activity_id", "int", min=1),
+        # Ids from 1,000,000,000 up belong to events synced from the LMS (migration 0005).
+        Column("activity_id", "int", min=1, max=999_999_999),
         Column("student_id", "int"),
         Column("section_id", "int"),
         Column("event_at", "datetime"),
@@ -192,6 +193,7 @@ STUDENT_ACTIVITY = TableSpec(
         Column("duration_minutes", "int", min=0),
     ),
     fks=(ForeignKey("student_id", "student"), ForeignKey("section_id", "section")),
+    derived=("source",),
 )
 
 INTEGRATION_EVENTS = TableSpec(

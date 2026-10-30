@@ -17,6 +17,17 @@ export function fmtChange(change: number | null): string {
   return `${rounded > 0 ? "+" : "−"}${Math.abs(rounded)}%`;
 }
 
+/** "just now", "45 s ago", "12 min ago", "3 h ago", "2 d ago"; "never" for null. */
+export function fmtAge(seconds: number | null | undefined): string {
+  if (seconds == null) return "never";
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 5) return "just now";
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}
+
 export const termStatusLabel: Record<string, string> = {
   Closed: "Closed",
   Active: "In progress",

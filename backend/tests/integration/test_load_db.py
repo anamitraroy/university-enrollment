@@ -16,6 +16,12 @@ def conn():
     except psycopg.OperationalError as exc:
         pytest.skip(f"database not reachable: {exc}")
     yield c
+    # A failed test load leaves its batch row behind (the row is committed before loading, as in
+    # production). Remove it so the shared database doesn't show a load stuck in "running".
+    c.rollback()
+    with c.cursor() as cur:
+        cur.execute("DELETE FROM etl.load_batch WHERE source_file = 'test.xlsx' AND status <> 'succeeded'")
+    c.commit()
     c.close()
 
 

@@ -9,3 +9,7 @@ node_modules/
 dist/
 # Windows "downloaded from the internet" markers created when copying files into WSL
 *:Zone.Identifier
+
+# End-to-end test output
+e2e/results/
+load/results/

@@ -11,6 +11,7 @@ from collections.abc import Iterator
 
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
 from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily, Metric
+from prometheus_client.registry import Collector
 
 from app.core.logging import get_logger
 
@@ -29,7 +30,7 @@ def observe_request(method: str, route: str, status: int, seconds: float) -> Non
     HTTP_LATENCY.labels(method, route).observe(seconds)
 
 
-class DatabaseStateCollector:
+class DatabaseStateCollector(Collector):
     """Reads the operational snapshot on each scrape. A failed query reports db_up=0, not an error."""
 
     def collect(self) -> Iterator[Metric]:
@@ -75,9 +76,24 @@ class DatabaseStateCollector:
                               "Age of the oldest pending or in-flight delivery (0 if none)")
         g.add_metric([], snap["outbox"]["oldest_undelivered_age_s"] or 0)
         yield g
-        c = CounterMetricFamily("enrollment_integration_attempts", "Delivery attempts by this app", labels=["result"])
+        c = CounterMetricFamily("enrollment_integration_attempts", "SIS delivery attempts by this app",
+                                labels=["result"])
         for result, n in snap["integration"]["attempts"].items():
             c.add_metric([result], n)
+        yield c
+
+        lms = snap["lms"]
+        g = GaugeMetricFamily("enrollment_lms_sync_last_success_timestamp_seconds",
+                              "Unix time of the last successful LMS page fetch (0 if never)")
+        g.add_metric([], lms["last_success_ts"] or 0)
+        yield g
+        g = GaugeMetricFamily("enrollment_lms_sync_consecutive_failures", "LMS page fetches failed in a row")
+        g.add_metric([], lms["consecutive_failures"])
+        yield g
+        c = CounterMetricFamily("enrollment_lms_events", "LMS activity events stored or rejected by the sync",
+                                labels=["outcome"])
+        c.add_metric(["stored"], lms["events_received"])
+        c.add_metric(["rejected"], lms["events_rejected"])
         yield c
 
         fc = snap["forecast"]
@@ -95,13 +111,14 @@ class DatabaseStateCollector:
         auth = snap["auth"]
         for name, key, doc in (("enrollment_auth_active_sessions", "active_sessions", "Live sessions"),
                                ("enrollment_auth_failed_logins_24h", "failed_logins_24h", "Failed sign-ins, 24 h"),
-                               ("enrollment_auth_locked_accounts", "locked_accounts", "Currently locked accounts")):
+                               ("enrollment_auth_locked_accounts", "locked_accounts", "Currently locked accounts"),
+                               ("enrollment_auth_active_api_keys", "active_api_keys", "Usable API keys")):
             g = GaugeMetricFamily(name, doc)
             g.add_metric([], auth.get(key, 0))
             yield g
 
 
-REGISTRY.register(DatabaseStateCollector())  # type: ignore[arg-type]
+REGISTRY.register(DatabaseStateCollector())
 
 
 def render() -> tuple[bytes, str]:

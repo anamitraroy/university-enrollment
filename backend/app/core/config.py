@@ -51,6 +51,16 @@ class Settings(BaseSettings):
     worker_poll_interval_s: float = 1.0
     worker_batch_size: int = 10
 
+    # Inbound sync of student activity from the (mock) LMS
+    lms_base_url: str = "http://localhost:9100"
+    lms_api_token: str = ""
+    lms_timeout_s: float = 5.0
+    lms_page_size: int = 200
+    lms_max_pages_per_run: int = 20      # bounds one run; a backlog continues on the next run
+    lms_sync_interval_s: float = 30.0    # wait between runs once caught up
+    lms_backoff_base_s: float = 5.0
+    lms_backoff_cap_s: float = 300.0
+
     @property
     def sqlalchemy_url(self) -> str:
         if self.database_url:

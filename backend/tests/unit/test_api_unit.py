@@ -68,3 +68,85 @@ def test_masking_helpers():
     assert mask_name("Taylor", "Kim") == "T. K."
     assert mask_email("taylor.kim1@student.example.edu") == "t•••@student.example.edu"
     assert mask_student_number("STU-100001") == "STU-1•••01"
+
+
+# ---------------------------------------------------------------- API keys (guards, without a database)
+
+def _key_app(monkeypatch, scope="read"):
+    from app.auth import api_keys
+
+    def resolve(conn, key, ip):
+        if key != "eik_AbCd2345_" + "k" * 43:
+            return None
+        return {"api_key_id": 7, "prefix": "eik_AbCd2345", "scope": scope, "user_id": 3, "email": "k@example.edu",
+                "full_name": "Key Owner", "role": "analyst", "must_change_password": False}
+
+    monkeypatch.setattr(api_keys, "resolve", resolve)
+    app = create_app()
+    app.dependency_overrides[get_connection] = lambda: None
+    return TestClient(app)
+
+
+GOOD = {"Authorization": "Bearer eik_AbCd2345_" + "k" * 43}
+
+
+def test_api_key_identifies_the_caller(monkeypatch):
+    from app.api import auth as auth_api
+
+    client = _key_app(monkeypatch)
+    seen = {}
+
+    def probe(user: auth_api.User) -> dict:
+        seen.update(user=user)
+        return {}
+
+    client.app.add_api_route("/api/v1/_probe", probe)
+    assert client.get("/api/v1/_probe", headers=GOOD).status_code == 200
+    user = seen["user"]
+    assert (user.user_id, user.via_api_key, user.api_key_prefix, user.scope) == (3, True, "eik_AbCd2345", "read")
+    assert user.session_id is None and user.csrf_token is None
+
+
+def test_read_only_key_cannot_write(monkeypatch):
+    r = _key_app(monkeypatch, "read").post("/api/v1/forecasts", json={}, headers=GOOD)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "insufficient_scope"
+
+
+def test_unknown_or_malformed_keys_are_401(monkeypatch):
+    client = _key_app(monkeypatch)
+    for header in ("Bearer eik_AbCd2345_" + "x" * 43, "Basic dXNlcjpwYXNz", "Bearer"):
+        r = client.get("/api/v1/terms", headers={"Authorization": header})
+        assert r.status_code == 401 and r.json()["error"]["code"] == "invalid_api_key", header
+
+
+def test_session_only_routes_refuse_api_keys(monkeypatch):
+    client = _key_app(monkeypatch, "write")
+    for method, path in (("get", "/api/v1/api-keys"), ("get", "/api/v1/users"), ("get", "/api/v1/audit"),
+                         ("get", "/api/v1/auth/me"), ("post", "/api/v1/auth/logout")):
+        r = getattr(client, method)(path, headers=GOOD)
+        assert r.status_code == 403 and r.json()["error"]["code"] == "session_required", path
+
+
+def test_openapi_offers_the_api_key_scheme():
+    schemes = create_app().openapi()["components"]["securitySchemes"]
+    assert schemes["API key"]["type"] == "http" and schemes["API key"]["scheme"] == "bearer"
+
+
+def test_key_format_helpers():
+    from app.auth.api_keys import generate, prefix_of
+
+    key, prefix = generate()
+    assert prefix_of(key) == prefix and len(prefix) == 12 and len(key) == 12 + 1 + 43
+    assert prefix_of("eik_short") is None and prefix_of(key + "x") is None and prefix_of(" " + key) is None
+
+
+def test_access_log_names_the_caller(monkeypatch):
+    """The middleware's access-log line carries the user (and key prefix) set by the auth guard."""
+    from app.api import middleware, repository
+
+    monkeypatch.setattr(repository, "list_terms", lambda conn: [])
+    lines = []
+    monkeypatch.setattr(middleware.log, "info", lambda event, **kw: lines.append((event, kw)))
+    _key_app(monkeypatch).get("/api/v1/terms", headers=GOOD)
+    access = [kw for event, kw in lines if event == "http.request" and kw["path"] == "/api/v1/terms"]
+    assert access and access[0]["user_id"] == 3 and access[0]["api_key"] == "eik_AbCd2345"

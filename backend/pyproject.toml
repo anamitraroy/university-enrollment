@@ -21,8 +21,9 @@ dev = [
     "pytest>=8",
     "httpx2>=2.13",       # client used by starlette's TestClient (replaces httpx)
     "ruff>=0.6",
-    "mypy>=1.11",
+    "mypy>=2.3,<3",       # blocking in CI: upgrade deliberately, not by accident
     "pandas-stubs",
+    "types-openpyxl",
 ]
 
 [build-system]
@@ -45,5 +46,23 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.mypy]
+# Blocking in CI (`make lint`). Every function is annotated and checked; libraries are checked
+# against their real types (no blanket ignore_missing_imports).
 python_version = "3.12"
-ignore_missing_imports = true
+files = ["app"]
+plugins = ["pydantic.mypy"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+strict_equality = true
+extra_checks = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_unused_configs = true
+warn_return_any = false   # SQLAlchemy rows and pandas scalars are Any by design
+
+[tool.pydantic-mypy]
+init_typed = true
+init_forbid_extra = true
+warn_required_dynamic_aliases = true

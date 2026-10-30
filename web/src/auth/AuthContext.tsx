@@ -60,10 +60,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     try {
       await api.logout();
+    } catch {
+      // Signed out locally either way; a session the server could not revoke still expires.
     } finally {
       setCsrfToken(null);
-      queryClient.clear();
+      // Update the "me" query in place, so the mounted observer re-renders to the sign-in page.
+      // (queryClient.clear() would remove that query from under its observer, leaving the UI
+      // showing the signed-in layout until something else re-rendered it.)
       queryClient.setQueryData(ME_KEY, null);
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
     }
   }, [queryClient]);
 

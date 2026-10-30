@@ -25,7 +25,9 @@ def derive_terms(terms: pd.DataFrame) -> tuple[pd.DataFrame, list[Issue]]:
     return df, issues
 
 
-def derive_integration_events(events: pd.DataFrame) -> pd.DataFrame:
-    df = events.copy()
-    df["source"] = "dataset"
-    return df
+def mark_dataset_source(df: pd.DataFrame) -> pd.DataFrame:
+    """Tables that also receive rows from the running system (integration attempts, LMS activity)
+    tag workbook rows, so a reload only compares and reports against rows that came from the workbook."""
+    out = df.copy()
+    out["source"] = "dataset"
+    return out

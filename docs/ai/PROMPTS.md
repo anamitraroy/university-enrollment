@@ -135,3 +135,55 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 > Implement item 1.
 
 *Result:* Prometheus, 15 alert rules and a provisioned Grafana dashboard ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 7).
+
+**Prompt 21**
+> Implement item 2 from the list
+
+*Result:* a Playwright browser smoke test of the demo path, run in Docker by `make e2e` and in CI ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 8).
+
+**Prompt 22**
+> Implement items 3 and 4
+
+*Result:* frontend API types generated from the backend models with a CI drift check, and mypy made blocking with strict settings ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 9).
+
+**Prompt 23**
+> Implement items 5-7
+
+*Result:* an inbound LMS activity sync with a second mock external system, frontend unit and component tests, and a k6 load test, all wired into Compose, the Makefile and CI ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 10).
+
+**Prompt 24**
+> make lint, test, test-db, web-test, e2e, load all ran without any errors. Now give me a .md document on the features of the app, and overview and information on the tests and lint and e2e and load and everything. Also detail the following as mentioned in the assignment.docx file: the architecture, technology stack, database design, application structure, data-processing approach, analytical or forecasting approach, integration design, deployment approach, monitoring and logging strategy, testing approach, security considerations, scalability strategy
+
+*Result:* [`docs/OVERVIEW.md`](../OVERVIEW.md), linked from the README.
+
+**Prompt 25**
+> If I wanted to integrate an actual web service (e.g. an azure or aws service), which services would be relevant or interesting?
+
+*Result:* a ranked list (object storage as an ingestion landing zone, a managed queue behind the outbox, SSO through Entra ID or Cognito, secrets management, managed Postgres, notifications, managed monitoring, an LLM service), with emulators (LocalStack, Azurite) to keep the project reproducible. Deferred for later.
+
+**Prompt 26**
+> I also want to implement some other features, e.g. an API that allows requests for data from the database instead of the GUI
+
+*Clarified by the AI's questions:* the REST API already existed but only accepted browser sessions; I chose **API keys** for it, with personal data handled **the same as in the GUI** (masked unless the key belongs to an admin, admin reads audited).
+
+*Result:* hashed, scoped, expiring API keys usable on every `/api/v1` endpoint ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 11).
+
+**Prompt 27**
+> Add some more information about the mock sis and mock lms (what it is, what it's used for, how it's used here) in the overview
+
+*Result:* a *The mock external systems* subsection in [`OVERVIEW.md`](../OVERVIEW.md) §8.
+
+**Prompt 28**
+> Explain what promethus and grafana are for here, how they're integrated, what they're used for, how can more things be added to them if needed.
+
+*Result:* an explanation in the conversation. The AI pointed out two gaps it found while answering: the dashboard generator was not in the repository, and the overview claimed a CI check that didn't exist.
+
+**Prompt 29**
+> Go ahead *(fix both gaps)*
+
+*Result:* `ops/grafana/make_dashboard.py` and `ops/check_metrics.py`, run by `make lint` and CI ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 12).
+
+**Prompt 30**
+> Now check if there are any other claims made in the .md files that are overstated/not in line with the actual code.
+
+*Result:* every factual claim in the README, OVERVIEW, ARCHITECTURE, DECISIONS, RUNBOOK and AI_USAGE checked against the code, the configuration and the data; one code fix and a set of corrections ([`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md), items 35–42).

@@ -29,10 +29,13 @@ The work ran as a pair-programming loop:
 1. **I set direction:** what to build, scope, time budget (3 days), and when to move on.
 2. **The AI proposed a plan** (modules, stack, build order) and then implemented each stage.
 3. **The AI checked what it could in its own sandbox.** The sandbox had no Docker and no package downloads, so it:
-   - ran the SQL migrations and the loader against a local PostgreSQL 16, using a small stand-in for the database driver
-   - ran the unit tests
-   - syntax-checked the TypeScript
-4. **I ran everything for real on my machine** (WSL2, Docker) with `make up`, `make test` and `make test-db`. I reported failures and annoyances back, and they were fixed (see [`CHANGES_AFTER_REVIEW.md`](docs/ai/CHANGES_AFTER_REVIEW.md)).
+   - ran the SQL migrations, the loader, the outbox and the LMS sync against a local PostgreSQL 16, using a small stand-in for the database driver
+   - ran the two mock external systems locally and drove the integrations against them
+   - ran the unit tests that need no missing library, and some frontend tests with a small stand-in runner
+   - type-checked the TypeScript with stand-in declarations for the libraries it couldn't install
+
+   What it checked, and what it couldn't, is listed for each phase in [`DEVELOPMENT_LOG.md`](docs/ai/DEVELOPMENT_LOG.md).
+4. **I ran everything for real on my machine** (WSL2, Docker): `make up`, `make lint`, `make test`, `make test-db`, `make web-test`, `make e2e` and `make load`. I reported failures back, and they were fixed (see [`CHANGES_AFTER_REVIEW.md`](docs/ai/CHANGES_AFTER_REVIEW.md), section A).
 5. **I committed each milestone to git myself,** after reviewing the diff.
 
 ## What was AI-generated
@@ -43,10 +46,12 @@ Most of the code and SQL in this repository was first written by the AI:
 - the ETL and its data-quality rules
 - the FastAPI service
 - the React app
-- the Docker and Makefile setup
-- the tests
+- the two mock external systems
+- the Docker and Makefile setup, CI, and the Prometheus and Grafana configuration
+- the tests at every level (unit, database, frontend, browser, load)
+- the documentation
 
-The design decisions and the reasons for them are in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+The design decisions and the reasons for them are in [`docs/DECISIONS.md`](docs/DECISIONS.md); [`docs/PROGRESS.md`](docs/PROGRESS.md) is the Day-1 snapshot.
 
 I take responsibility for all submitted work. I reviewed it, ran it, tested it, and can explain and modify every part of it.
 
@@ -62,6 +67,6 @@ I take responsibility for all submitted work. I reviewed it, ran it, tested it, 
 
 ## Limits I watched for
 
-- **The AI could not run Docker, FastAPI or the frontend build in its sandbox.** Every runtime claim was confirmed by me running the stack locally.
+- **The AI could not run Docker, FastAPI, the frontend build, Playwright or k6 in its sandbox.** Their behavior was confirmed by me running the stack and the test suites locally; each such first run is recorded in [`CHANGES_AFTER_REVIEW.md`](docs/ai/CHANGES_AFTER_REVIEW.md), section A, when it needed a fix.
 - **The AI's own sandbox caused one packaging mistake:** a `.env` file ended up in a delivered zip. I caught it before unzipping; the root cause was fixed and a guard added (see [`CHANGES_AFTER_REVIEW.md`](docs/ai/CHANGES_AFTER_REVIEW.md)).
-- **Analytical claims** (e.g. "fill rate runs at 40–49%") were computed from the data with code, not estimated. They can be reproduced with `make psql` and the queries in `docs/PROGRESS.md`.
+- **Analytical claims** (e.g. "fill rate runs at 40–49%") were computed from the data with code, not estimated. They can be reproduced with `make psql` and the queries in [`docs/DECISIONS.md`](docs/DECISIONS.md#3-analytics-and-forecasting) (*Reproducing the figures*).

@@ -20,9 +20,14 @@ from app.api.schemas import (
     Health,
     IntegrationEvent,
     IntegrationSummary,
+    LmsSyncRun,
+    LmsSyncStatus,
+    LoadBatch,
+    OpsSummary,
     OutboxEntry,
     ProgramDetail,
     ProgramEnrollment,
+    QualitySample,
     Readiness,
     SearchResponse,
     SectionDetail,
@@ -33,9 +38,10 @@ from app.api.schemas import (
 )
 from app.auth.service import audit
 from app.core.config import get_settings
+from app.core.errors import AppError
 from app.db import get_connection, get_engine
 from app.forecast.service import ForecastInputError, run_forecast
-from app.integration import outbox
+from app.integration import lms_sync, outbox
 
 Db = Annotated[Connection, Depends(get_connection)]
 
@@ -86,7 +92,7 @@ def search(
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> SearchResponse:
     results = repo.search(conn, q.strip(), type, limit, get_settings().search_similarity_threshold)
-    return SearchResponse(query=q, results=results)
+    return SearchResponse.model_validate({"query": q, "results": results})
 
 
 @api.get("/courses/{course_id}", response_model=CourseDetail, tags=["courses"])
@@ -97,7 +103,7 @@ def course(course_id: int, conn: Db) -> dict:
 @api.get("/courses/{course_id}/enrollment", response_model=CourseEnrollment, tags=["courses"],
          summary="Enrollment per term, every term included (offered=false where not scheduled)")
 def course_enrollment(course_id: int, conn: Db) -> CourseEnrollment:
-    return CourseEnrollment(course_id=course_id, terms=repo.course_enrollment(conn, course_id))
+    return CourseEnrollment.model_validate({"course_id": course_id, "terms": repo.course_enrollment(conn, course_id)})
 
 
 @api.get("/courses/{course_id}/sections", response_model=list[SectionSummary], tags=["courses"])
@@ -113,7 +119,8 @@ def program(program_id: int, conn: Db) -> dict:
 @api.get("/programs/{program_id}/enrollment", response_model=ProgramEnrollment, tags=["programs"],
          summary="Enrollments taken by the program's students, per term")
 def program_enrollment(program_id: int, conn: Db) -> ProgramEnrollment:
-    return ProgramEnrollment(program_id=program_id, terms=repo.program_enrollment(conn, program_id))
+    return ProgramEnrollment.model_validate(
+        {"program_id": program_id, "terms": repo.program_enrollment(conn, program_id)})
 
 
 @api.get("/sections/{section_id}", response_model=SectionDetail, tags=["sections"],
@@ -217,6 +224,29 @@ def integration_summary(conn: Db) -> list[dict]:
     return outbox.event_summary(conn)
 
 
+@api.get("/integrations/lms", response_model=LmsSyncStatus, tags=["integration"],
+         summary="Inbound LMS activity sync: cursor, health, volumes and the latest rejected events")
+def lms_sync_status(conn: Db) -> dict:
+    return lms_sync.status(conn)
+
+
+@api.post("/integrations/lms/sync", response_model=LmsSyncRun, tags=["integration"],
+          summary="Pull from the LMS now (up to 5 pages); 409 if a sync is already running")
+def lms_sync_now(request: Request, admin: Admin, conn: Db) -> dict:
+    settings = get_settings()
+    if not settings.lms_api_token:
+        raise AppError(503, "lms_not_configured", "LMS_API_TOKEN is not set on the API.")
+    ctx = request_context(request, admin)
+    result = lms_sync.sync_once(conn, lms_sync.make_fetcher(settings), settings, force=True, max_pages=5,
+                                request_id=ctx.request_id)
+    if result.status == "busy":
+        raise AppError(409, "sync_busy", "A sync is already running. Try again in a few seconds.")
+    audit(conn, "lms.sync_requested", ctx, {k: v for k, v in result.as_dict().items() if k in
+                                            ("status", "pages", "inserted", "rejected", "error")})
+    conn.commit()
+    return {"result": result.as_dict(), "sync": lms_sync.status(conn)}
+
+
 @api.get("/sections/{section_id}/students", response_model=SectionRoster, tags=["sections"],
          summary="Section roster. Names, emails and student numbers are masked unless you are an admin; "
                  "admin views are recorded in the audit log")
@@ -232,25 +262,25 @@ def section_students(section_id: int, request: Request, user: User, conn: Db) ->
                          else mask_student_number(r["student_number"])})
     if user.is_admin:
         audit(conn, "pii.roster_viewed", request_context(request, user),
-              {"section_id": section_id, "students": len(students)})
+              {"section_id": section_id, "students": len(students), "api_key": user.api_key_prefix})
         conn.commit()
     return {"section_id": section_id, "masked": not user.is_admin, "students": students}
 
 
 # ---------------------------------------------------------------- operations
 
-@api.get("/ops/summary", tags=["operations"],
+@api.get("/ops/summary", response_model=OpsSummary, tags=["operations"],
          summary="Operational snapshot: last load, data quality, delivery backlog, forecast accuracy, sign-ins")
 def ops_summary(conn: Db) -> dict:
     return ops_queries.snapshot(conn)
 
 
-@api.get("/ops/loads", tags=["operations"], summary="Recent ETL load batches")
+@api.get("/ops/loads", response_model=list[LoadBatch], tags=["operations"], summary="Recent ETL load batches")
 def ops_loads(conn: Db, limit: Annotated[int, Query(ge=1, le=100)] = 10) -> list[dict]:
     return ops_queries.load_history(conn, limit)
 
 
-@api.get("/ops/data-quality/{rule_code}", tags=["operations"],
+@api.get("/ops/data-quality/{rule_code}", response_model=list[QualitySample], tags=["operations"],
          summary="Example findings for one data-quality rule from the latest load")
 def ops_quality_samples(rule_code: str, conn: Db, limit: Annotated[int, Query(ge=1, le=200)] = 25) -> list[dict]:
     return ops_queries.data_quality_samples(conn, rule_code, limit)

@@ -13,6 +13,8 @@ SNAPSHOT = {
     "integration": {"attempts": {"SUCCESS": 6, "RETRYING": 4}},
     "forecast": {"model_name": "pooled_rate", "wape": 0.1664, "finished_ts": 1_793_000_100.0},
     "auth": {"active_sessions": 3, "failed_logins_24h": 7, "locked_accounts": 0},
+    "lms": {"last_success_ts": 1_793_000_200.0, "consecutive_failures": 2, "events_received": 450,
+            "events_rejected": 9},
 }
 
 
@@ -33,6 +35,10 @@ def test_metrics_expose_request_and_state_series(monkeypatch):
     assert 'enrollment_outbox_items{status="pending"} 2.0' in body
     assert 'enrollment_data_quality_findings{action="flagged",rule="SECTION_OVER_CAPACITY"} 11.0' in body
     assert 'enrollment_forecast_backtest_wape{model="pooled_rate"} 0.1664' in body
+    assert "enrollment_lms_sync_last_success_timestamp_seconds 1.7930002e+09" in body
+    assert "enrollment_lms_sync_consecutive_failures 2.0" in body
+    assert 'enrollment_lms_events_total{outcome="stored"} 450.0' in body
+    assert 'enrollment_lms_events_total{outcome="rejected"} 9.0' in body
 
 
 def test_metrics_report_db_down_instead_of_failing(monkeypatch):

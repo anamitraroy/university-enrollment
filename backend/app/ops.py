@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import Connection, text
 
 from app.etl.quality import RULES
+from app.integration.lms_sync import status as lms_status
 
 VALIDATION_RULES = {
     "INVALID_TYPE": "Value could not be parsed as the expected type; row rejected.",
@@ -78,9 +79,10 @@ def snapshot(conn: Connection) -> dict[str, Any]:
         "WHERE status IN ('pending', 'in_flight')")).scalar_one()
 
     attempts = {r["result"]: r["n"] for r in conn.execute(text(
-        "SELECT result, count(*)::int AS n FROM integration.events WHERE source = 'app' GROUP BY 1")).mappings().all()}
+        "SELECT result, count(*)::int AS n FROM integration.events WHERE source = 'app' AND target_system = 'SIS' "
+        "GROUP BY 1")).mappings().all()}
     attempts_24h = {r["result"]: r["n"] for r in conn.execute(text(
-        "SELECT result, count(*)::int AS n FROM integration.events WHERE source = 'app' "
+        "SELECT result, count(*)::int AS n FROM integration.events WHERE source = 'app' AND target_system = 'SIS' "
         "AND requested_at > now() - interval '24 hours' GROUP BY 1")).mappings().all()}
 
     forecast = conn.execute(text("""
@@ -107,7 +109,10 @@ def snapshot(conn: Connection) -> dict[str, Any]:
                (SELECT count(*) FROM auth.audit_log WHERE action = 'login.failed'
                 AND at > now() - interval '24 hours')::int AS failed_logins_24h,
                (SELECT count(*) FROM auth.users WHERE locked_until > now())::int AS locked_accounts,
-               (SELECT count(*) FROM auth.users WHERE is_active)::int AS active_users""")).mappings().first()
+               (SELECT count(*) FROM auth.users WHERE is_active)::int AS active_users,
+               (SELECT count(*) FROM auth.api_keys k JOIN auth.users u ON u.user_id = k.user_id
+                WHERE k.revoked_at IS NULL AND k.expires_at > now() AND u.is_active)::int AS active_api_keys"""
+    )).mappings().first()
 
     dq = data_quality_summary(conn)
     return {
@@ -130,4 +135,5 @@ def snapshot(conn: Connection) -> dict[str, Any]:
         "integration": {"attempts": attempts, "attempts_24h": attempts_24h},
         "forecast": forecast_out,
         "auth": dict(auth) if auth else {},
+        "lms": lms_status(conn, recent_rejects=0),
     }

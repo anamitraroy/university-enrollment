@@ -61,15 +61,16 @@ def run_backtest(history: pd.DataFrame, holdout_seqs: list[int]) -> Backtest:
     preds["error"] = preds["predicted"] - preds["actual"]
 
     order = [f().name for f in CANDIDATES]
-    metrics = (preds.groupby("model")
-               .apply(lambda g: pd.Series({
-                   "mae": g["error"].abs().mean(),
-                   "rmse": math.sqrt((g["error"] ** 2).mean()),
-                   "wape": g["error"].abs().sum() / g["actual"].sum() if g["actual"].sum() else np.nan,
-                   "bias": g["error"].mean(),
-                   "n": float(len(g)),
-               }), include_groups=False)
-               .reindex(order))
+    preds["abs_error"] = preds["error"].abs()
+    by_model = preds.groupby("model")
+    actual = by_model["actual"].sum()
+    metrics = pd.DataFrame({
+        "mae": by_model["abs_error"].mean(),
+        "rmse": np.sqrt((preds["error"] ** 2).groupby(preds["model"]).mean()),
+        "wape": by_model["abs_error"].sum() / actual.where(actual != 0),  # NaN when there is no demand
+        "bias": by_model["error"].mean(),
+        "n": by_model.size().astype(float),
+    }).reindex(order)
     return Backtest(predictions=preds, metrics=metrics, holdout_terms=used)
 
 

@@ -7,11 +7,16 @@ import type {
   ForecastRunSummary,
   IntegrationEvent,
   IntegrationSummary,
+  LmsSyncRun,
+  LmsSyncStatus,
   OutboxEntry,
   LoadBatch,
   OpsSummary,
   QualitySample,
+  ApiKeyOut,
+  ApiKeyScope,
   AuditEntry,
+  CreatedApiKey,
   Role,
   Me,
   SectionRoster,
@@ -129,6 +134,8 @@ export const api = {
   integrationEvents: (source: "app" | "dataset" | "all", outboxId?: number, limit = 100) =>
     get<IntegrationEvent[]>("/integrations/events", { source, outbox_id: outboxId, limit }),
   integrationSummary: () => get<IntegrationSummary[]>("/integrations/summary"),
+  lmsSync: () => get<LmsSyncStatus>("/integrations/lms"),
+  runLmsSync: () => post<LmsSyncRun>("/integrations/lms/sync", {}),
   sectionStudents: (id: number) => get<SectionRoster>(`/sections/${id}/students`),
 
   // operations
@@ -150,4 +157,10 @@ export const api = {
     patch<User>(`/users/${id}`, body),
   resetPassword: (id: number, password: string) => post<User>(`/users/${id}/reset-password`, { password }),
   audit: (limit = 100) => get<AuditEntry[]>("/audit", { limit }),
+
+  // API keys (browser session only)
+  apiKeys: (all = false) => get<ApiKeyOut[]>("/api-keys", { all: all ? "true" : undefined }),
+  createApiKey: (body: { name: string; scope: ApiKeyScope; expires_in_days: number }) =>
+    post<CreatedApiKey>("/api-keys", body),
+  revokeApiKey: (id: number) => post<ApiKeyOut>(`/api-keys/${id}/revoke`, {}),
 };

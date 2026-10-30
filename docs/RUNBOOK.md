@@ -6,7 +6,7 @@ How to check the system and fix the common problems. All commands run from the r
 
 | Check | Command or place | Healthy looks like |
 |---|---|---|
-| Containers | `docker compose ps` | `db`, `api`, `worker`, `mock-sis`, `web` up; `migrate`, `etl`, `forecast` exited 0 |
+| Containers | `docker compose ps` | `db`, `api`, `worker`, `mock-sis`, `mock-lms`, `lms-sync`, `web` up; `migrate`, `etl`, `forecast` exited 0 |
 | Liveness / readiness | `curl -s localhost:8000/health` · `curl -s localhost:8000/ready` | `{"status":"ok"}` · `"status":"ready"` with a `last_load_batch_id` |
 | Overall state | Ops page (http://localhost:8080/ops) | Last load succeeded; nothing waiting long in deliveries; no failed deliveries |
 | Metrics | `curl -s localhost:8000/metrics \| grep ^enrollment_` | `enrollment_db_up 1.0`; `enrollment_etl_last_batch_failed 0.0` |
@@ -38,6 +38,8 @@ Every request gets an `X-Request-ID` at nginx (or keeps a well-formed one sent b
 | `SisDeliveryBacklogOld` | See *Deliveries stuck* below |
 | `SisDeliveriesFailed` | See *Deliveries failed* below |
 | `SisRetriesElevated` | The SIS is degraded but deliveries are still succeeding; watch it. Check `curl -s localhost:9000/health` and the SIS logs. |
+| `LmsSyncStale` / `LmsSyncFailing` | See *LMS activity not arriving* below |
+| `LmsRejectsHigh` | Integrations → *LMS activity sync* → *Latest rejected events*: the reasons say whether the LMS has students or sections we don't (roster out of step: load the newer workbook) or sends values we don't accept |
 | `ForecastStale` | `make forecast` |
 | `ForecastAccuracyDegraded` | Forecast page → *How the model was chosen*: check which model was selected and whether the newest load changed the data |
 | `FailedSignInsSpike` | Users → *Security log*: look for one email or IP repeating. The per-IP limit and account lockout already slow guessing; consider blocking the IP at the edge. |
@@ -65,6 +67,17 @@ Every request gets an `X-Request-ID` at nginx (or keeps a well-formed one sent b
 - **HTTP 401:** `SIS_API_TOKEN` differs between the worker and the SIS. Fix `.env`, then `docker compose up -d worker mock-sis`.
 
 **Demo switches for the SIS:** `make sis-failures RATE=0.8`, `make sis-timeouts`, `make sis-healthy`.
+
+**LMS activity not arriving.** Integrations → *LMS activity sync* shows the last successful fetch, failures in a row and the last error.
+- `docker compose ps lms-sync mock-lms` and `docker compose logs lms-sync --tail 50`.
+- **HTTP 401:** `LMS_API_TOKEN` differs between the sync and the LMS (both read it from `.env`); fix it and `docker compose up -d lms-sync mock-lms`. Non-retryable errors wait the maximum backoff (5 min) between tries.
+- **429 / 5xx / timeouts:** the sync backs off and retries the same cursor by itself; nothing is lost. `make lms-healthy` ends a demo failure mode.
+- **Catch up at once:** `make lms-sync`, or **Sync now** on the Integrations page (admin).
+- **Start over from the beginning of the feed:** `UPDATE integration.sync_state SET cursor = NULL WHERE source = 'lms'` in `make psql`. Re-fetched events are recognized by their LMS id and not stored twice.
+
+**An API key may have leaked.** Revoke it at once: **Account → API keys → Revoke** (the owner), or an admin ticks *All users' keys* and revokes it there. The next request with it gets 401. The key list shows when and from which IP it was last used; the security log has its creation. If the account itself may be compromised, deactivate the user or reset their password: both revoke all of their keys.
+
+**A script gets 429.** It is above 20 requests a second for that key (through nginx). Add a short pause or back off when it sees 429; a script using several keys to go faster is still limited per key.
 
 **Someone is locked out.** After 5 wrong passwords the account locks for 15 minutes. An admin can unlock it at once with **Users → Reset password**; this also sets a temporary password.
 
@@ -98,4 +111,8 @@ find . -path ./.git -prune -o -type f -newermt now -exec touch {} +
 | New forecast | `make forecast`, or **Run new forecast** on the Forecast page |
 | Database shell | `make psql` |
 | Back up | `docker compose exec db sh -c 'pg_dump -U $POSTGRES_USER $POSTGRES_DB' > backup.sql` |
+| Changed an API model | `make api-types`, then commit `web/src/api/schema.gen.ts` with the backend change. CI's *Frontend API types match the models* step fails until you do. |
+| Frontend tests after a change | `make web-test` (Vitest in Docker), or `cd web && npm test` with Node installed |
+| Load test | `make load` (stack must be up; `VUS=50 DURATION=3m` to push harder). Read the per-endpoint table at the end; the full k6 summary is in `load/results/summary.json`. Exit code 99 means a threshold failed. |
+| Browser smoke test after a change | `make e2e` (stack must be up). On failure open `e2e/results/report/index.html`; each failed test has a trace (`npx playwright show-trace <file>` or trace.playwright.dev), a screenshot and a video. |
 | Start from scratch | `make reset` (deletes all data, including users) |

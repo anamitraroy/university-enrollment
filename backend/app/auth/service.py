@@ -9,6 +9,7 @@ Security properties
   * Sessions: a 256-bit random token in the cookie, only its SHA-256 in the database. Expiry is
     idle (sliding) and absolute. A per-session CSRF token is required on every state-changing request.
   * Revocation: logout, deactivation, password change and password reset revoke sessions at once.
+    Deactivation and an admin's password reset also revoke the user's API keys (api_keys.py).
 """
 
 import hashlib
@@ -154,6 +155,7 @@ def update_user(conn: Connection, user_id: int, ctx: Context, role: str | None =
                  {**changes, "id": user_id})
     if changes.get("is_active") is False:
         _revoke_user_sessions(conn, user_id, reason="deactivated")
+        _revoke_user_api_keys(conn, user_id, reason="owner deactivated")
     audit(conn, "user.updated", ctx, {"target_user_id": user_id, "target_email": target["email"],
                                       "changes": changes})
     conn.commit()
@@ -162,15 +164,26 @@ def update_user(conn: Connection, user_id: int, ctx: Context, role: str | None =
 
 def reset_password(conn: Connection, user_id: int, new_password: str, ctx: Context) -> dict[str, Any]:
     """Admin sets a temporary password: the user must change it at next login; their sessions end."""
+    return set_password(conn, user_id, new_password, ctx, temporary=True)
+
+
+def set_password(conn: Connection, user_id: int, new_password: str, ctx: Context, temporary: bool) -> dict[str, Any]:
+    """Set a password, unlock the account and end the user's sessions.
+
+    temporary=False (no forced change) is only reachable from the server-side CLI, for automated test
+    accounts; every web path sets temporary passwords.
+    """
     target = _user(conn, user_id)
     if problems := password_problems(new_password, target["email"]):
         raise PasswordPolicyError(problems)
     conn.execute(text("""
-        UPDATE auth.users SET password_hash = :hash, must_change_password = true, failed_login_count = 0,
+        UPDATE auth.users SET password_hash = :hash, must_change_password = :temporary, failed_login_count = 0,
                locked_until = NULL, password_changed_at = now(), updated_at = now()
-        WHERE user_id = :id"""), {"hash": hash_password(new_password), "id": user_id})
+        WHERE user_id = :id"""), {"hash": hash_password(new_password), "temporary": temporary, "id": user_id})
     _revoke_user_sessions(conn, user_id, reason="password_reset")
-    audit(conn, "user.password_reset", ctx, {"target_user_id": user_id, "target_email": target["email"]})
+    _revoke_user_api_keys(conn, user_id, reason="owner's password reset by an admin")
+    audit(conn, "user.password_reset", ctx,
+          {"target_user_id": user_id, "target_email": target["email"], "temporary": temporary})
     conn.commit()
     return _user(conn, user_id)
 
@@ -296,6 +309,13 @@ def _revoke_user_sessions(conn: Connection, user_id: int, reason: str, keep_sess
         UPDATE auth.sessions SET revoked_at = now()
         WHERE user_id = :uid AND revoked_at IS NULL AND (CAST(:keep AS bigint) IS NULL OR session_id <> :keep)"""),
         {"uid": user_id, "keep": keep_session_id})
+
+
+def _revoke_user_api_keys(conn: Connection, user_id: int, reason: str) -> None:
+    """A deactivated account, or one an admin had to reset, may be compromised: its keys end too."""
+    conn.execute(text("""
+        UPDATE auth.api_keys SET revoked_at = now(), revoked_reason = :r
+        WHERE user_id = :uid AND revoked_at IS NULL"""), {"uid": user_id, "r": reason})
 
 
 def list_audit(conn: Connection, limit: int) -> list[dict[str, Any]]:

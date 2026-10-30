@@ -72,7 +72,7 @@ def enqueue_forecast_publication(conn: Connection, run_id: int, request_id: str 
          "key": key, "payload": json.dumps(build_capacity_plan(run)), "rid": request_id, "max": max_attempts}).first()
     conn.commit()
     row = conn.execute(text(f"SELECT {OUTBOX_COLS} FROM integration.outbox WHERE idempotency_key = :key"),
-                       {"key": key}).mappings().first()
+                       {"key": key}).mappings().one()  # inserted above or by an earlier publish
     return dict(row), inserted is not None
 
 

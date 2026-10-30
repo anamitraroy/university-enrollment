@@ -5,7 +5,7 @@ import { api } from "../api/client";
 import type { LoadBatch, OpsSummary, QualityRule } from "../api/types";
 import { StatTile } from "../components/StatTile";
 import { EmptyState, ErrorState, LoadingBlock } from "../components/States";
-import { fmtInt, fmtPct } from "../lib/format";
+import { fmtAge, fmtInt, fmtPct } from "../lib/format";
 
 const REFRESH_MS = 10_000;
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "–");
@@ -73,9 +73,15 @@ function Headline({ s }: { s: OpsSummary }) {
           {ob.failed > 0 && <Link to="/integrations">review</Link>}</>}
       />
       <StatTile
-        label="Delivery attempts, 24 h"
+        label="SIS delivery attempts, 24 h"
         value={fmtInt(attempts)}
         sub={attempts ? `${fmtPct(successes / attempts)} succeeded first or after retry` : "No deliveries in the last day"}
+      />
+      <StatTile
+        label="LMS activity sync"
+        value={s.lms.consecutive_failures > 0 ? `${fmtInt(s.lms.consecutive_failures)} failing` : fmtAge(s.lms.last_success_age_s)}
+        sub={<>{fmtInt(s.lms.received_24h)} events stored, {fmtInt(s.lms.rejected_24h)} rejected in 24 h{" "}
+          <Link to="/integrations">details</Link></>}
       />
       {s.forecast && (
         <StatTile
@@ -157,7 +163,7 @@ function Samples({ rule }: { rule: string }) {
           <div key={x.dq_issue_id} className="sample">
             <span>{x.entity.replace(/_/g, " ")} {link ? <Link to={link}>#{x.entity_id}</Link> : `#${x.entity_id ?? "–"}`}</span>
             <code className="muted">
-              {Object.entries(x.details).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join("  ")}
+              {Object.entries(x.details ?? {}).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join("  ")}
             </code>
           </div>
         );

@@ -42,5 +42,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             if request.url.path != "/metrics":
                 observe_request(request.method, route, status, elapsed)
             level = log.debug if request.url.path in _QUIET_PATHS and status < 500 else log.info
+            caller = {k: v for k in ("user_id", "api_key") if (v := getattr(request.state, k, None)) is not None}
             level("http.request", method=request.method, path=request.url.path, route=route,
-                  query=str(request.url.query) or None, status=status, duration_ms=round(elapsed * 1000, 1))
+                  query=str(request.url.query) or None, status=status, duration_ms=round(elapsed * 1000, 1),
+                  **caller)

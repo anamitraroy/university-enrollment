@@ -2,7 +2,7 @@
 
 ## System overview
 
-PostgreSQL is the shared contract between every component. The browser talks only to nginx; only the worker calls the external system.
+PostgreSQL is the shared contract between every component. The browser talks only to nginx; only background services call the external systems: the worker pushes forecasts to the SIS, and the LMS sync pulls student activity from the LMS.
 
 ```mermaid
 flowchart LR
@@ -15,6 +15,7 @@ flowchart LR
     subgraph Backend["Backend image (one codebase, several commands)"]
         API[API<br/>FastAPI]
         W[Worker<br/>outbox delivery]
+        LS[LMS sync<br/>cursor · map · validate]
         M[migrate<br/>Alembic + bootstrap admin]
         E[ETL<br/>validate · flag · load]
         F[Forecast<br/>backtest · predict]
@@ -24,9 +25,10 @@ flowchart LR
     end
     subgraph External
         S[Mock SIS<br/>own service and storage]
+        L[Mock LMS<br/>activity feed, own storage]
     end
     X[/Excel workbook/]
-    P[Prometheus<br/>15 alert rules]
+    P[Prometheus<br/>18 alert rules]
     G[Grafana<br/>provisioned dashboard]
 
     B -- HTTPS, session cookie --> N
@@ -37,6 +39,8 @@ flowchart LR
     F <--> PG
     W <-- claim, record attempts --> PG
     W -- POST + Idempotency-Key --> S
+    LS -- GET ?after=cursor --> L
+    LS <-- rows, rejects, cursor --> PG
     P -. scrape /metrics every 15 s .-> API
     G -. PromQL .-> P
 ```
@@ -48,6 +52,8 @@ flowchart LR
     db[(db healthy)] --> migrate --> etl --> forecast --> api[api healthy] --> web
     migrate --> worker
     sis[mock-sis healthy] --> worker
+    migrate --> lmssync[lms-sync]
+    lms[mock-lms healthy] --> lmssync
 ```
 
 ## Data flow and layers
@@ -69,7 +75,7 @@ flowchart TB
     FR --> API
 ```
 
-The whole load (raw rows, upserts into `core`, findings and the view refresh) is **one transaction under an advisory lock**. A failed load changes nothing; a repeated load changes nothing either.
+The whole load (raw rows, upserts into `core`, findings and the view refresh) is **one transaction under an advisory lock**. A failed load leaves the data as it was (its batch row is marked failed). Loading the same file again inserts and updates nothing in `core`; it is still recorded as a new batch with its own raw rows and findings.
 
 ## Data model
 
@@ -93,6 +99,7 @@ erDiagram
     LOAD_BATCH ||--o{ DQ_ISSUE : finds
     LOAD_BATCH ||--o{ RAW_SOURCE_ROW : keeps
     USERS ||--o{ SESSIONS : has
+    USERS ||--o{ API_KEYS : owns
     USERS ||--o{ AUDIT_LOG : "acts in"
 
     DEPARTMENTS { int department_id PK
@@ -129,9 +136,19 @@ erDiagram
     INSTRUCTORS { int instructor_id PK
                   int department_id FK
                   text rank }
-    STUDENT_ACTIVITY { int activity_id PK
+    STUDENT_ACTIVITY { int activity_id PK "LMS rows from 1e9"
                        int section_id FK
-                       timestamptz event_at }
+                       timestamptz event_at
+                       text source "dataset or lms"
+                       text external_id "LMS event id" }
+    SYNC_STATE { text source PK
+                 text cursor
+                 int consecutive_failures
+                 timestamptz next_attempt_at }
+    INBOUND_REJECTS { bigint reject_id PK
+                      text external_id
+                      text reason
+                      jsonb payload }
     FORECAST_RUN { bigint forecast_run_id PK
                    text model_name
                    jsonb backtest
@@ -171,6 +188,12 @@ erDiagram
             text password_hash "scrypt"
             int failed_login_count
             timestamptz locked_until }
+    API_KEYS { bigint api_key_id PK
+               bigint user_id FK
+               text prefix UK "public part"
+               char key_sha256 UK
+               text scope "read or write"
+               timestamptz expires_at }
     SESSIONS { bigint session_id PK
                char token_sha256 UK
                text csrf_token
@@ -225,6 +248,33 @@ sequenceDiagram
 
 If a worker dies mid-delivery, its lease expires and another worker claims the row. If the SIS stored a plan but our request timed out, the retry sends the same idempotency key and gets the stored result back. Either way the SIS never ends up with two copies.
 
+## Pulling student activity from the LMS
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant LS as LMS sync
+    participant DB as PostgreSQL
+    participant LMS as Mock LMS
+
+    loop every 30 s when caught up, at once while a backlog remains
+        LS->>DB: pg_try_advisory_lock (one run at a time) · read cursor
+        LS->>LMS: GET /activity?after={cursor}&limit=200
+        alt 200 page
+            LMS-->>LS: events, next_cursor, has_more
+            LS->>DB: map student number → student_id, SIS section id → section_id
+            LS->>DB: one transaction: INSERT activity ON CONFLICT (source, external_id) DO NOTHING · rejects · attempt · cursor
+        else 429, 5xx or timeout
+            LMS-->>LS: error (Retry-After)
+            LS->>DB: attempt RETRYING · next try after backoff · cursor unchanged
+        else other 4xx
+            LS->>DB: attempt FAILURE · wait the maximum backoff
+        end
+    end
+```
+
+Storing a page and moving the cursor happen in one transaction, so a crash can't lose or double-count a page. The LMS delivers at least once; a repeated event matches an existing `(source, external_id)` and is counted as a duplicate. LMS rows get ids from 1,000,000,000 up, a range the workbook's ids are validated to stay out of, so reloading the workbook never touches them.
+
 ## A signed-in request
 
 ```mermaid
@@ -248,17 +298,18 @@ sequenceDiagram
 
 ## Observability
 
-- **Logs:** structured JSON on stdout from every service. API lines carry `request_id`, `route`, `status`, `duration_ms`, and `user_id` when signed in. Worker lines carry `request_id`, `outbox_id`, `attempt`. Mock SIS lines carry `request_id`. A single request ID found in the UI ("Reference: …") or the attempt log can be grepped across all services.
+- **Logs:** structured JSON on stdout from every service. API lines carry `request_id`, `route`, `status`, `duration_ms`, and, when the request is authenticated, `user_id` (plus `api_key`, the key's public prefix, for API-key requests). Worker lines carry `request_id`, `outbox_id`, `attempt`. Mock SIS lines carry `request_id`. A single request ID found in the UI ("Reference: …") or the attempt log can be grepped across all services.
 - **Metrics** (`/metrics`, API port only):
   - request count and latency per route
   - ETL freshness and failures
   - data-quality findings per rule
   - outbox backlog and oldest waiting delivery
-  - delivery attempts by result
+  - SIS delivery attempts by result
+  - LMS sync: time since the last successful fetch, failures in a row, events stored and rejected
   - forecast backtest WAPE
   - active sessions, failed sign-ins, locked accounts
 - **Health:** `/health` (liveness) and `/ready` (database reachable and data loaded). Compose health checks gate start-up.
 - **Ops page:** the same snapshot as the metrics, for people.
 - **Prometheus and Grafana** (opt-in Compose profile `monitoring`, published on localhost only):
   - Prometheus scrapes the API every 15 s and evaluates the alert rules in `ops/prometheus/alerts.yml`.
-  - Grafana starts with the data source and the *Enrollment Insights · Operations* dashboard already set up: headline status, API traffic and latency by route, error ratio, firing alerts, outbox backlog and attempt outcomes, data-quality findings, sign-in activity.
+  - Grafana starts with the data source and the *Enrollment Insights · Operations* dashboard already set up: headline status, API traffic and latency by route, error ratio, firing alerts, outbox backlog and attempt outcomes, data-quality findings, sign-in activity, LMS sync health.

@@ -15,7 +15,7 @@ class SisResponse:
     replayed: bool = False         # the SIS returned the stored result of an earlier identical request
 
 
-def _retry_after(value: str | None) -> float | None:
+def retry_after_seconds(value: str | None) -> float | None:
     try:
         return float(value) if value else None
     except ValueError:
@@ -44,7 +44,7 @@ def post_capacity_plan(base_url: str, token: str, payload: dict, idempotency_key
         except (json.JSONDecodeError, OSError):
             body = None
         message = body.get("error") if isinstance(body, dict) else None
-        return SisResponse(exc.code, body, message, _retry_after(exc.headers.get("Retry-After")))
+        return SisResponse(exc.code, body, message, retry_after_seconds(exc.headers.get("Retry-After")))
     except TimeoutError:
         return SisResponse(None, None, f"timed out after {timeout_s:g}s", None)
     except urllib.error.URLError as exc:

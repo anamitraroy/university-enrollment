@@ -88,3 +88,26 @@ def test_forecast_rejects_closed_term(client):
     closed = next(t for t in client.get("/api/v1/terms").json() if t["status"] == "Closed")
     r = client.post("/api/v1/forecasts", json={"target_term_id": closed["term_id"]})
     assert r.status_code == 422 and "closed" in r.json()["error"]["message"]
+
+
+def test_ops_endpoints_match_their_response_models(client):
+    """A 200 means FastAPI validated the payload against the response model. The database is shared with
+    the running stack and the load tests, so this checks shapes, not which batch happens to be newest."""
+    s = client.get("/api/v1/ops/summary")
+    assert s.status_code == 200, s.text
+    body = s.json()
+    assert set(body) == {"etl", "data_quality", "outbox", "integration", "forecast", "auth", "lms"}
+    assert body["etl"]["last_success_batch_id"] is not None          # make up has loaded the workbook
+    assert set(body["outbox"]["by_status"]) == {"pending", "in_flight", "delivered", "failed"}
+    assert body["lms"]["consecutive_failures"] >= 0 and "recent_rejects" not in body["lms"]
+
+    loads = client.get("/api/v1/ops/loads", params={"limit": 3})
+    assert loads.status_code == 200, loads.text
+    assert loads.json(), "at least one load batch"
+    for batch in loads.json():
+        assert batch["status"] in ("running", "succeeded", "failed")
+        assert min(batch["rows_read"], batch["rows_rejected"], batch["rows_inserted"], batch["rows_updated"]) >= 0
+
+    for rule in body["data_quality"]["rules"]:
+        r = client.get(f"/api/v1/ops/data-quality/{rule['rule_code']}", params={"limit": 5})
+        assert r.status_code == 200, (rule["rule_code"], r.text)

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useAuth } from "../auth/AuthContext";
+import { ApiKeys } from "../components/ApiKeys";
 import { ChangePasswordPage } from "./ChangePasswordPage";
 
 export function AccountPage() {
@@ -25,6 +26,7 @@ export function AccountPage() {
       <div className="section" style={{ maxWidth: 480 }}>
         <ChangePasswordPage />
       </div>
+      <ApiKeys isAdmin={user.role === "admin"} />
     </>
   );
 }

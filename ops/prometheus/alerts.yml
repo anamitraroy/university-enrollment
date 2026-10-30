@@ -95,6 +95,32 @@ groups:
         annotations:
           summary: "{{ $value | humanize }} delivery attempts needed a retry in the last 15 minutes: the SIS may be degraded."
 
+      - alert: LmsSyncStale
+        expr: time() - enrollment_lms_sync_last_success_timestamp_seconds > 600
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: No successful LMS fetch for {{ $value | humanizeDuration }}; student activity is going stale.
+          runbook: docs/RUNBOOK.md#when-an-alert-fires
+
+      - alert: LmsSyncFailing
+        expr: enrollment_lms_sync_consecutive_failures >= 5
+        for: 0m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} LMS page fetches failed in a row; the sync is backing off."
+          runbook: docs/RUNBOOK.md#when-an-alert-fires
+
+      - alert: LmsRejectsHigh
+        expr: >
+          sum(increase(enrollment_lms_events_total{outcome="rejected"}[30m]))
+            / clamp_min(sum(increase(enrollment_lms_events_total[30m])), 1) > 0.10
+        for: 10m
+        labels: {severity: info}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of LMS events were rejected in the last 30 minutes (unknown students, sections or values)."
+          runbook: docs/RUNBOOK.md#when-an-alert-fires
+
   - name: forecast
     rules:
       - alert: ForecastStale

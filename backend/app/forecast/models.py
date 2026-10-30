@@ -30,6 +30,11 @@ def pooled_rate(history: pd.DataFrame) -> float:
     return float(history["demand"].sum()) / sections if sections else 0.0
 
 
+
+def _by_course(values: pd.Series) -> dict[int, float]:
+    """{course_id: value} from a Series indexed by course_id (pandas types index labels as Hashable)."""
+    return {int(c): float(v) for c, v in zip(values.index.to_list(), values.to_list(), strict=True)}
+
 @dataclass
 class PooledRate:
     name: str = "pooled_rate"
@@ -89,7 +94,7 @@ class ShrunkCourseRate:
             self.course_rates = {}
         else:
             shrunk = (per_course["demand"] + self.k * self.pooled) / (per_course["sections"] + self.k)
-            self.course_rates = {int(c): float(r) for c, r in shrunk.items()}
+            self.course_rates = _by_course(shrunk)
         return self
 
     def predict(self, target: pd.DataFrame) -> pd.Series:
@@ -106,7 +111,7 @@ class CourseMean:
 
     def fit(self, history: pd.DataFrame) -> "CourseMean":
         self.pooled = pooled_rate(history)
-        self.means = {int(c): float(m) for c, m in history.groupby("course_id")["demand"].mean().items()}
+        self.means = _by_course(history.groupby("course_id")["demand"].mean())
         return self
 
     def predict(self, target: pd.DataFrame) -> pd.Series:
@@ -125,9 +130,10 @@ class LastSameSeason:
     def fit(self, history: pd.DataFrame) -> "LastSameSeason":
         self.pooled = pooled_rate(history)
         ordered = history.sort_values("term_seq")
-        self.same_season = {(int(c), str(s)): float(d) for (c, s), d in
-                            ordered.groupby(["course_id", "season"])["demand"].last().items()}
-        self.last_any = {int(c): float(d) for c, d in ordered.groupby("course_id")["demand"].last().items()}
+        last = ordered.groupby(["course_id", "season"])["demand"].last()
+        self.same_season = {(int(c), str(s)): float(d) for (c, s), d in zip(last.index.to_list(), last.to_list(),
+                                                                           strict=True)}
+        self.last_any = _by_course(ordered.groupby("course_id")["demand"].last())
         return self
 
     def predict(self, target: pd.DataFrame) -> pd.Series:

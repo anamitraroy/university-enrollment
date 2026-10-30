@@ -9,7 +9,7 @@ import pandas as pd
 from app.etl.issues import Issue
 from app.etl.quality import run_quality_rules
 from app.etl.spec import TABLES
-from app.etl.transform import derive_integration_events, derive_terms
+from app.etl.transform import derive_terms, mark_dataset_source
 from app.etl.validate import validate_table
 
 
@@ -42,8 +42,8 @@ def process(sheets: dict[str, pd.DataFrame]) -> PipelineResult:
         if name == "term":
             df, found = derive_terms(df)
             issues += found
-        elif name == "integration_event":
-            df = derive_integration_events(df)
+        elif "source" in spec.derived:
+            df = mark_dataset_source(df)
         frames[name] = df
         accepted_keys[name] = set(df[spec.pk].astype(int))
         stats[name] = {"read": len(sheets[name]), "accepted": len(df), "rejected": len(sheets[name]) - len(df)}

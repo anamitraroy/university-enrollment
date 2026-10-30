@@ -11,6 +11,7 @@ x-backend: &backend
     POSTGRES_HOST: db
     POSTGRES_PORT: "5432"
     SIS_BASE_URL: http://mock-sis:9000
+    LMS_BASE_URL: http://mock-lms:9100
 
 services:
   db:
@@ -96,6 +97,34 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # The second external system: the LMS, which the app pulls student activity from.
+  mock-lms:
+    build:
+      context: ./mock-lms
+    image: university-enrollment/mock-lms:local
+    environment:
+      LMS_API_TOKEN: ${LMS_API_TOKEN:?set LMS_API_TOKEN in .env}
+      LMS_FAILURE_RATE: ${LMS_FAILURE_RATE:-0.05}
+      LMS_RATE_LIMIT_RATE: ${LMS_RATE_LIMIT_RATE:-0.03}
+      LMS_EVENT_INTERVAL_S: ${LMS_EVENT_INTERVAL_S:-10}
+    ports:
+      - "${LMS_PORT:-9100}:9100"
+    volumes:
+      - lmsdata:/data
+      - ./data:/roster:ro      # the LMS's own copy of the roster, read once at start-up
+    restart: unless-stopped
+
+  # Pulls new activity from the LMS into core.student_activity (cursor-based, idempotent).
+  lms-sync:
+    <<: *backend
+    command: ["python", "-m", "app.integration.lms_sync", "--loop"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mock-lms:
+        condition: service_healthy
+    restart: unless-stopped
+
   web:
     build:
       context: ./web
@@ -155,8 +184,42 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # ---- End-to-end smoke test (opt-in): `make e2e` ----
+  # Runs Playwright inside the compose network against the web container, so it needs no
+  # local Node or browsers. Accounts and E2E_PASSWORD are prepared by `make e2e`.
+  e2e:
+    build:
+      context: ./e2e
+    image: university-enrollment/e2e:local
+    profiles: ["e2e"]
+    environment:
+      E2E_BASE_URL: http://web:8080
+      E2E_PASSWORD: ${E2E_PASSWORD:-}
+      CI: ${CI:-}
+    volumes:
+      - ./e2e/results:/e2e/results
+    ipc: host   # Chromium needs more shared memory than Docker's 64 MB default
+
+  # ---- Load test (opt-in): `make load` ----
+  k6:
+    image: grafana/k6:0.54.0
+    profiles: ["load"]
+    command: ["run", "/scripts/api.js"]
+    environment:
+      BASE_URL: http://web:8080
+      LOAD_EMAIL: ${LOAD_EMAIL:-}
+      LOAD_PASSWORD: ${LOAD_PASSWORD:-}
+      VUS: ${VUS:-20}
+      DURATION: ${DURATION:-1m}
+      P95_READ_MS: ${P95_READ_MS:-500}
+      P95_SEARCH_MS: ${P95_SEARCH_MS:-800}
+    volumes:
+      - ./load:/scripts:ro
+      - ./load/results:/results
+
 volumes:
   pgdata:
   sisdata:
+  lmsdata:
   promdata:
   grafanadata:

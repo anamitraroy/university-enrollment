@@ -2,10 +2,12 @@
 
     python -m app.auth.cli reset-password --email someone@example.edu
     python -m app.auth.cli create-admin --email someone@example.edu --name "Full Name"
+    python -m app.auth.cli ensure-user --email e2e-admin@example.edu --name "E2E Admin" --role admin --ready
 
 The password is read from a prompt (or the NEW_PASSWORD environment variable), never from the
-command line, so it doesn't end up in shell history. It is temporary: the user must change it at
-next sign-in. Every use is written to the security log.
+command line, so it doesn't end up in shell history. It is temporary (the user must change it at
+next sign-in) except with `ensure-user --ready`, which exists for automated end-to-end test accounts.
+Every use is written to the security log.
 """
 
 import argparse
@@ -15,7 +17,16 @@ import sys
 
 from sqlalchemy import text
 
-from app.auth.service import Context, PasswordPolicyError, UserExistsError, create_user, reset_password
+from app.auth.service import (
+    Context,
+    PasswordPolicyError,
+    UserExistsError,
+    UserUpdateError,
+    create_user,
+    reset_password,
+    set_password,
+    update_user,
+)
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db import get_engine
@@ -38,6 +49,11 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("create-admin", help="create an additional administrator")
     c.add_argument("--email", required=True)
     c.add_argument("--name", required=True)
+    e = sub.add_parser("ensure-user", help="create or update a user with the given role and password (idempotent)")
+    e.add_argument("--email", required=True)
+    e.add_argument("--name", required=True)
+    e.add_argument("--role", choices=["admin", "analyst"], required=True)
+    e.add_argument("--ready", action="store_true", help="password is not temporary (automated test accounts only)")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -53,13 +69,25 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
                 reset_password(conn, int(row[0]), _password(), ctx)
                 print(f"Temporary password set for {args.email}; account unlocked, must change it at sign-in.")
-            else:
+            elif args.command == "create-admin":
                 create_user(conn, args.email, args.name, "admin", _password(), ctx)
                 print(f"Created administrator {args.email}; they must change the password at first sign-in.")
+            else:
+                password = _password()
+                row = conn.execute(text("SELECT user_id FROM auth.users WHERE email = lower(:e)"),
+                                   {"e": args.email.strip()}).first()
+                if row is None:
+                    create_user(conn, args.email, args.name, args.role, password, ctx,
+                                must_change_password=not args.ready)
+                    print(f"Created {args.role} {args.email}.")
+                else:
+                    update_user(conn, int(row[0]), ctx, role=args.role, is_active=True, full_name=args.name)
+                    set_password(conn, int(row[0]), password, ctx, temporary=not args.ready)
+                    print(f"Updated {args.role} {args.email}: password set, account active and unlocked.")
         except PasswordPolicyError as exc:
             print(f"Password {'; '.join(exc.problems)}", file=sys.stderr)
             return 1
-        except (UserExistsError, ValueError) as exc:
+        except (UserExistsError, UserUpdateError, ValueError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
     return 0

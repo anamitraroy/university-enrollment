@@ -6,7 +6,9 @@ import type { IntegrationSummary, OutboxEntry } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { DeliveryBadge, ResultBadge } from "../components/Badges";
 import { EmptyState, ErrorState, LoadingBlock } from "../components/States";
-import { fmtInt, fmtPct } from "../lib/format";
+import { StatTile } from "../components/StatTile";
+import { fmtAge, fmtInt, fmtPct } from "../lib/format";
+import { describeSyncResult } from "../lib/lmsSync";
 
 const LIVE_MS = 2000;
 const time = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "–");
@@ -30,12 +32,13 @@ export function IntegrationsPage() {
       <header className="entity-head">
         <h1>Integrations</h1>
         <p className="subtle" style={{ margin: 0 }}>
-          Forecasts published to the student information system (SIS). Deliveries go through an outbox: a background
-          worker sends them with retries and backoff, and every attempt is logged in the dataset's
-          Integration_Events format.
+          Two external systems. Forecasts are <strong>published to the SIS</strong> through an outbox: a background
+          worker sends them with retries and backoff. Student activity is <strong>pulled from the LMS</strong> by a
+          cursor-based sync. Every attempt is logged in the dataset's Integration_Events format.
         </p>
       </header>
       <Summary />
+      <LmsSync />
       <Outbox selected={selected} onSelect={select} />
       <Attempts outboxId={selected} onClear={() => select(undefined)} />
     </>
@@ -77,6 +80,68 @@ function Summary() {
           </tbody>
         </table>
       </div>
+    </section>
+  );
+}
+
+function LmsSync() {
+  const queryClient = useQueryClient();
+  const { isAdmin } = useAuth();
+  const sync = useQuery({ queryKey: ["integrations", "lms"], queryFn: api.lmsSync, refetchInterval: 5000 });
+  const run = useMutation({
+    mutationFn: api.runLmsSync,
+    onSuccess: (data) => {
+      queryClient.setQueryData(["integrations", "lms"], data.sync);
+      void queryClient.invalidateQueries({ queryKey: ["integrations", "events"] });
+      void queryClient.invalidateQueries({ queryKey: ["integrations", "summary"] });
+    },
+  });
+
+  return (
+    <section className="section card" aria-labelledby="lms-h">
+      <div className="section-head">
+        <h2 id="lms-h">LMS activity sync</h2>
+        {isAdmin && (
+          <button type="button" className="button small" disabled={run.isPending} onClick={() => run.mutate()}>
+            {run.isPending ? "Syncing…" : "Sync now"}
+          </button>
+        )}
+      </div>
+      {run.isError && <ErrorState error={run.error} title="Sync failed" />}
+      {run.isSuccess && <p className="muted" role="status">{describeSyncResult(run.data.result)}</p>}
+      {sync.isPending && <LoadingBlock label="Loading LMS sync status" />}
+      {sync.isError && <ErrorState error={sync.error} />}
+      {sync.isSuccess && (
+        <>
+          <div className="tiles" role="group" aria-label="LMS sync health" style={{ marginBottom: 12 }}>
+            <StatTile label="Last successful fetch" value={fmtAge(sync.data.last_success_age_s)}
+              sub={sync.data.cursor ? <>cursor <code>{sync.data.cursor}</code></> : "not started yet"} />
+            <StatTile label="Events stored (24 h)" value={fmtInt(sync.data.received_24h)}
+              sub={`${fmtInt(sync.data.stored_total)} in total`} />
+            <StatTile label="Rejected (24 h)" value={fmtInt(sync.data.rejected_24h)}
+              sub={`${fmtInt(sync.data.events_rejected)} in total`} />
+            <StatTile label="Failures in a row" value={fmtInt(sync.data.consecutive_failures)}
+              sub={sync.data.last_error ?? "last fetch succeeded"} />
+          </div>
+          {sync.data.recent_rejects.length > 0 && (
+            <div className="table-wrap">
+              <table>
+                <caption className="muted" style={{ textAlign: "left" }}>Latest rejected events</caption>
+                <thead><tr><th>Received</th><th>LMS event</th><th>Reason</th></tr></thead>
+                <tbody>
+                  {sync.data.recent_rejects.map((r) => (
+                    <tr key={r.reject_id}>
+                      <td>{time(r.received_at)}</td>
+                      <td><code className="muted">{r.external_id}</code></td>
+                      <td className="wrap">{r.reason}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }
@@ -155,18 +220,20 @@ function Attempts({ outboxId, onClear }: { outboxId?: number; onClear: () => voi
       </div>
       {events.isPending && <LoadingBlock label="Loading attempts" />}
       {events.isError && <ErrorState error={events.error} />}
-      {events.isSuccess && events.data.length === 0 && <EmptyState>No delivery attempts yet.</EmptyState>}
+      {events.isSuccess && events.data.length === 0 && <EmptyState>No attempts yet.</EmptyState>}
       {events.isSuccess && events.data.length > 0 && (
         <div className="table-wrap">
           <table>
             <thead>
-              <tr><th>Requested</th><th className="num">Delivery</th><th className="num">Attempt</th><th>Result</th>
+              <tr><th>Requested</th><th>System</th><th className="num">Delivery</th><th className="num">Attempt</th>
+                <th>Result</th>
                 <th className="num">HTTP</th><th>Error</th><th>Request ID</th></tr>
             </thead>
             <tbody>
               {events.data.map((e) => (
                 <tr key={e.integration_event_id}>
                   <td>{time(e.requested_at)}</td>
+                  <td>{e.target_system}<div className="muted">{e.event_type}</div></td>
                   <td className="num">{e.outbox_id ?? "–"}</td>
                   <td className="num">{e.attempt_number}</td>
                   <td><ResultBadge result={e.result} /></td>
