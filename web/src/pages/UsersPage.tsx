@@ -205,6 +205,9 @@ const ACTION_LABELS: Record<string, string> = {
   "password.change_failed": "Password change failed", "user.created": "Created user",
   "user.updated": "Updated user", "user.password_reset": "Reset password",
   "pii.roster_viewed": "Viewed student roster",
+  "pii.quality_exported": "Exported data-quality records (with student details)",
+  "ops.quality_exported": "Exported data-quality records",
+  "ingestion.uploaded": "Uploaded data",
 };
 
 function SecurityLog() {

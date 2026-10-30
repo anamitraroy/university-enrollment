@@ -238,6 +238,7 @@ class TermTrend(Schema):
 class DepartmentTermPoint(Schema):
     term_id: int
     term_name: str
+    season: str
     term_seq: int
     term_status: TermStatus
     sections: int
@@ -254,6 +255,26 @@ class DepartmentTrend(Schema):
     department_name: str
     college_name: str
     terms: list[DepartmentTermPoint]
+
+
+class CourseTermPoint(DepartmentTermPoint):
+    offered: bool
+    dropped: int
+
+
+class CourseTrend(Schema):
+    course_id: int
+    code: str
+    course_title: str
+    course_status: str
+    course_level: str
+    terms: list[CourseTermPoint]
+
+
+class DepartmentCourseTrends(DepartmentTrend):
+    """A department's totals per term, and each of its courses per term."""
+
+    courses: list[CourseTrend]
 
 
 # ---------------------------------------------------------------- forecasts
@@ -421,6 +442,7 @@ class SectionRoster(Schema):
 class LoadBatch(Schema):
     load_batch_id: int
     source_file: str
+    scope: str = Field(description="'workbook' (a full snapshot) or the one data type loaded")
     file_sha256_prefix: str
     status: RunStatus
     started_at: datetime
@@ -440,6 +462,49 @@ class QualityRule(Schema):
     entity: str
     findings: int
     description: str
+
+
+class LoadTableStats(Schema):
+    table: str
+    label: str
+    read: int | None
+    accepted: int | None
+    rejected: int | None
+    inserted: int | None
+    updated: int | None
+    unchanged: int | None
+    missing_from_source: int | None = Field(description="Stored rows not in a full workbook (reported, not deleted)")
+
+
+class LoadRuleCount(Schema):
+    rule_code: str
+    action: str
+    entity: str
+    findings: int
+    carried_over: int = Field(description="Rejections carried over from an earlier load of other data")
+    description: str
+
+
+class LoadDetail(Schema):
+    """One load (a version): its counts per table and its findings per rule."""
+
+    batch: LoadBatch
+    tables: list[LoadTableStats]
+    rules: list[LoadRuleCount]
+
+
+class LoadFinding(Schema):
+    dq_issue_id: int
+    load_batch_id: int
+    rule_code: str
+    entity: str
+    entity_id: int | None
+    action: str
+    message: str
+    details: dict[str, Any]
+    file_row: int | None = Field(description="Row number in the uploaded file (rejected rows)")
+    file_values: dict[str, Any] | None = Field(description="The row as it was in the file (rejected rows)")
+    from_load_batch: int | None = Field(description="Set when the rejection was carried over from an earlier load")
 
 
 class QualitySample(Schema):
@@ -544,6 +609,26 @@ class LmsSyncRun(Schema):
     sync: LmsSyncStatus
 
 
+class IngestCounts(Schema):
+    queued: int
+    loading: int
+    succeeded: int
+    failed: int
+    invalid: int
+    duplicate: int
+
+
+class OpsIngest(Schema):
+    by_status_24h: IngestCounts
+    oldest_waiting_age_s: float | None
+
+
+class OpsAssistant(Schema):
+    answered_24h: int
+    failed_24h: int
+    tokens_24h: int
+
+
 class OpsSummary(Schema):
     etl: OpsEtl
     data_quality: OpsDataQuality
@@ -552,6 +637,8 @@ class OpsSummary(Schema):
     forecast: OpsForecast | None
     auth: OpsAuth
     lms: LmsSyncState
+    ingest: OpsIngest
+    assistant: OpsAssistant
 
 
 # ---------------------------------------------------------------- auth and users
@@ -651,3 +738,96 @@ class WhoAmI(Schema):
     auth: Literal["session", "api_key"]
     api_key_prefix: str | None
     scope: ApiKeyScope
+
+
+# ---------------------------------------------------------------- landing zone
+
+IngestionStatus = Literal["queued", "loading", "succeeded", "failed", "invalid", "duplicate"]
+DataType = Literal["workbook", "department", "program", "term", "student", "instructor", "course", "section",
+                   "enrollment", "student_activity", "integration_event"]
+
+
+class UploadType(Schema):
+    """Something that can be uploaded: the full workbook, or one data type."""
+
+    key: DataType
+    label: str
+    formats: list[str] = Field(description="Accepted file extensions")
+    sheets: list[str] = Field(description="Sheet names expected (a workbook) or preferred (one data type)")
+    columns: list[str] = Field(description="Required columns (one data type)")
+    optional_columns: list[str]
+
+
+class Ingestion(Schema):
+    """A file that arrived in the landing zone, and what became of it."""
+
+    ingestion_id: int
+    blob_name: str
+    etag: str
+    size_bytes: int | None
+    data_type: DataType
+    status: IngestionStatus
+    trigger: Literal["upload", "event", "scan"]
+    original_name: str | None
+    uploaded_by: int | None
+    uploaded_by_email: str | None
+    load_batch_id: int | None
+    forecast_run_id: int | None
+    attempts: int
+    error: str | None
+    received_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class Features(Schema):
+    """Optional features and whether this deployment has them configured."""
+
+    landing_zone: bool
+    assistant: bool = Field(description="Configured and, for Ollama, running with the model downloaded")
+    assistant_model: str | None
+    assistant_provider: str | None = Field(description="ollama, openai or azure")
+    assistant_status: str | None = Field(description="Why the assistant can't answer right now, if it can't")
+    max_upload_mb: int
+
+
+# ---------------------------------------------------------------- plain-language assistant
+
+class AskRequest(Schema):
+    question: str = Field(min_length=3, max_length=1000)
+
+
+class ToolCall(Schema):
+    name: str
+    arguments: dict[str, Any]
+    ok: bool
+    summary: str = Field(description="What the tool returned, in a few words (not the data itself)")
+
+
+class AskResponse(Schema):
+    interaction_id: int
+    question: str
+    answer: str
+    tools: list[ToolCall]
+    model: str
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    latency_ms: int
+
+
+class Interaction(Schema):
+    interaction_id: int
+    kind: Literal["question", "forecast_summary", "load_summary"]
+    question: str | None
+    answer: str | None
+    status: Literal["answered", "failed"]
+    error: str | None
+    model: str | None
+    created_at: datetime
+
+
+class Summary(Schema):
+    target: Literal["forecast", "load"]
+    target_id: int
+    summary: str | None
+    summary_at: datetime | None

@@ -162,6 +162,22 @@ series("LMS events per 5 minutes",
        [target('sum by (outcome) (increase(enrollment_lms_events_total[5m]))', "{{outcome}}")],
        8, 42, 16, 8, overrides=[color_by_name("stored", "green"), color_by_name("rejected", "red")])
 
+# ---- landing zone and assistant
+row("Landing zone and assistant", 50)
+stat_at("Uploads failed (24 h)", 'sum(enrollment_ingestions_24h{status=~"failed|invalid"})', 0, 51, 4,
+        th=thresholds(("green", None), ("red", 1)), desc="Workbooks from the landing zone that could not be loaded")
+stat_at("Oldest file waiting", "enrollment_ingest_oldest_waiting_age_seconds", 4, 51, 4, unit="s",
+        th=thresholds(("green", None), ("orange", 300), ("red", 900)), desc="0 when nothing is waiting to load")
+series("Landing-zone files (24 h) by outcome", [target("enrollment_ingestions_24h", "{{status}}")], 8, 51, 8, 8,
+       overrides=[color_by_name("succeeded", "green"), color_by_name("failed", "red"), color_by_name("invalid", "red"),
+                  color_by_name("duplicate", "blue"), color_by_name("queued", "orange")])
+series("Assistant (24 h)", [target("enrollment_assistant_requests_24h", "{{status}}", ref="A"),
+                            target("enrollment_assistant_tokens_24h / 1000", "tokens (thousands)", ref="B")],
+       16, 51, 8, 8, desc="Questions and summaries answered and failed; LLM tokens used",
+       overrides=[color_by_name("answered", "green"), color_by_name("failed", "red")])
+stat_at("Assistant tokens (24 h)", "enrollment_assistant_tokens_24h", 0, 55, 8, decimals=0,
+        th=thresholds(("blue", None)), desc="Prompt plus completion tokens of the LLM")
+
 dashboard = {
     "uid": "enrollment-overview", "title": "Enrollment Insights · Operations",
     "description": "API traffic, data pipeline, SIS delivery, LMS sync, forecast and sign-in health. "

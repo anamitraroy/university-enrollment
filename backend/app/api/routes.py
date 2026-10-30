@@ -13,6 +13,7 @@ from app.api.schemas import (
     CourseDetail,
     CourseEnrollment,
     CourseForecast,
+    DepartmentCourseTrends,
     DepartmentTrend,
     ForecastRequest,
     ForecastRun,
@@ -20,9 +21,12 @@ from app.api.schemas import (
     Health,
     IntegrationEvent,
     IntegrationSummary,
+    LmsReject,
     LmsSyncRun,
     LmsSyncStatus,
     LoadBatch,
+    LoadDetail,
+    LoadFinding,
     OpsSummary,
     OutboxEntry,
     ProgramDetail,
@@ -141,6 +145,12 @@ def department_trends(conn: Db) -> list[dict]:
     return repo.department_trends(conn)
 
 
+@api.get("/trends/departments/{department_id}", response_model=DepartmentCourseTrends, tags=["trends"],
+         summary="One department's enrollment per term, and every one of its courses per term")
+def department_course_trends(department_id: int, conn: Db) -> dict:
+    return repo.department_course_trends(conn, department_id)
+
+
 @api.get("/forecasts", response_model=list[ForecastRunSummary], tags=["forecasts"])
 def forecast_runs(conn: Db, limit: Annotated[int, Query(ge=1, le=100)] = 20) -> list[dict]:
     return repo.list_forecast_runs(conn, limit)
@@ -194,8 +204,9 @@ def forecast_publication(run_id: int, conn: Db) -> dict | None:
 
 
 @api.get("/integrations/outbox", response_model=list[OutboxEntry], tags=["integration"])
-def outbox_entries(conn: Db, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> list[dict]:
-    return outbox.list_outbox(conn, limit)
+def outbox_entries(conn: Db, limit: Annotated[int, Query(ge=1, le=500)] = 50,
+                   offset: Annotated[int, Query(ge=0)] = 0) -> list[dict]:
+    return outbox.list_outbox(conn, limit, offset)
 
 
 @api.post("/integrations/outbox/{outbox_id}/retry", response_model=OutboxEntry, tags=["integration"],
@@ -214,8 +225,9 @@ def integration_events(
     source: Annotated[Literal["app", "dataset", "all"], Query()] = "app",
     outbox_id: int | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[dict]:
-    return outbox.list_events(conn, source, outbox_id, limit)
+    return outbox.list_events(conn, source, outbox_id, limit, offset)
 
 
 @api.get("/integrations/summary", response_model=list[IntegrationSummary], tags=["integration"],
@@ -228,6 +240,13 @@ def integration_summary(conn: Db) -> list[dict]:
          summary="Inbound LMS activity sync: cursor, health, volumes and the latest rejected events")
 def lms_sync_status(conn: Db) -> dict:
     return lms_sync.status(conn)
+
+
+@api.get("/integrations/lms/rejects", response_model=list[LmsReject], tags=["integration"],
+         summary="Events the LMS sync refused, with the reason, newest first")
+def lms_rejects(conn: Db, limit: Annotated[int, Query(ge=1, le=500)] = 20,
+                offset: Annotated[int, Query(ge=0)] = 0) -> list[dict]:
+    return lms_sync.list_rejects(conn, limit, offset)
 
 
 @api.post("/integrations/lms/sync", response_model=LmsSyncRun, tags=["integration"],
@@ -269,6 +288,8 @@ def section_students(section_id: int, request: Request, user: User, conn: Db) ->
 
 # ---------------------------------------------------------------- operations
 
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
 @api.get("/ops/summary", response_model=OpsSummary, tags=["operations"],
          summary="Operational snapshot: last load, data quality, delivery backlog, forecast accuracy, sign-ins")
 def ops_summary(conn: Db) -> dict:
@@ -280,7 +301,60 @@ def ops_loads(conn: Db, limit: Annotated[int, Query(ge=1, le=100)] = 10) -> list
     return ops_queries.load_history(conn, limit)
 
 
+@api.get("/ops/loads/{batch_id}", response_model=LoadDetail, tags=["operations"],
+         summary="One load: rows read, accepted, rejected and written per table, and its findings per rule")
+def ops_load_detail(batch_id: int, conn: Db) -> dict:
+    return ops_queries.load_detail(conn, batch_id)
+
+
+@api.get("/ops/loads/{batch_id}/findings", response_model=list[LoadFinding], tags=["operations"],
+         summary="A load's findings, rejections first, each rejection with its row number and values in the file. "
+                 "Student details are masked unless you are an admin.")
+def ops_load_findings(batch_id: int, user: User, conn: Db,
+                      action: Annotated[Literal["rejected", "corrected", "flagged"] | None, Query()] = None,
+                      rule: Annotated[str | None, Query(max_length=64)] = None,
+                      limit: Annotated[int, Query(ge=1, le=500)] = 50) -> list[dict]:
+    from app.quality_export import _mask
+
+    rows = ops_queries.load_findings(conn, batch_id, action, rule, limit)
+    if not user.is_admin:
+        for r in rows:
+            if r["entity"] == "student":
+                r["details"] = _mask(r["details"])
+                r["file_values"] = _mask(r["file_values"]) if r["file_values"] else None
+    return rows
+
+
+@api.get("/ops/loads/{batch_id}/export", tags=["operations"], response_class=Response,
+         responses={200: {"content": {XLSX: {}}, "description": "An .xlsx workbook"}},
+         summary="A load's findings (or only its rejections, with each row as it was in the file) as an Excel "
+                 "workbook. Student details are masked unless you are an admin; admins' exports are audited.")
+def ops_load_export(batch_id: int, request: Request, user: User, conn: Db,
+                    action: Annotated[Literal["rejected", "corrected", "flagged"] | None, Query()] = None) -> Response:
+    from app.quality_export import export_findings
+
+    data, filename, rows, pii = export_findings(conn, unmasked=user.is_admin, batch_id=batch_id, action=action)
+    audit(conn, "pii.quality_exported" if pii else "ops.quality_exported", request_context(request, user),
+          {"load_batch_id": batch_id, "action": action, "rows": rows})
+    conn.commit()
+    return Response(data, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
 @api.get("/ops/data-quality/{rule_code}", response_model=list[QualitySample], tags=["operations"],
          summary="Example findings for one data-quality rule from the latest load")
 def ops_quality_samples(rule_code: str, conn: Db, limit: Annotated[int, Query(ge=1, le=200)] = 25) -> list[dict]:
     return ops_queries.data_quality_samples(conn, rule_code, limit)
+
+
+@api.get("/ops/data-quality/{rule_code}/export", tags=["operations"], response_class=Response,
+         responses={200: {"content": {XLSX: {}}, "description": "An .xlsx workbook"}},
+         summary="Every record one rule identified in the latest load, as an Excel workbook. Student names, "
+                 "emails and numbers are masked unless you are an admin; admins' exports are audited.")
+def ops_quality_export(rule_code: str, request: Request, user: User, conn: Db) -> Response:
+    from app.quality_export import export_rule
+
+    data, filename, rows, pii = export_rule(conn, rule_code, unmasked=user.is_admin)
+    audit(conn, "pii.quality_exported" if pii else "ops.quality_exported", request_context(request, user),
+          {"rule": rule_code, "rows": rows})
+    conn.commit()
+    return Response(data, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{filename}"'})

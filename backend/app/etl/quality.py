@@ -13,6 +13,7 @@ from app.etl.issues import Action, Issue, from_mask
 from app.etl.spec import ENROLLMENTS, INTEGRATION_EVENTS, SECTIONS, STUDENT_ACTIVITY, STUDENTS
 
 SEAT_STATUSES = ("Enrolled", "Completed")
+ACTIVITY_GRACE_DAYS = 14   # course sites open before the term starts and stay open for final work and grading
 OPEN_TERM_STATUSES = ("Active", "Planning")
 GRADE_BANDS = {"A": (90, 100), "B": (80, 90), "C": (70, 80), "D": (60, 70), "F": (0, 60)}
 
@@ -40,18 +41,23 @@ RULES = (
     Rule("GRADE_SCORE_MISMATCH", "enrollment", "flagged",
          "Letter grade does not match the final score band (A 90+, B 80-89, C 70-79, D 60-69, F <60)."),
     Rule("DUPLICATE_COURSE_IN_TERM", "enrollment", "flagged",
-         "Student holds more than one enrollment in the same course in the same term."),
+         "Student holds more than one seat (Enrolled or Completed) in the same course in the same term. "
+         "A waitlisted or dropped attempt next to the seat, e.g. waitlisted in one section and then enrolled in "
+         "another, is normal and not flagged."),
     Rule("SECTION_OVER_CAPACITY", "section", "flagged",
-         "Enrolled plus Completed enrollments exceed section capacity."),
-    Rule("DUPLICATE_SECTION_CODE", "section", "flagged", "Same section_code used twice in one term."),
+         "Enrolled plus Completed enrollments exceed section capacity (cancelled sections excluded)."),
+    Rule("DUPLICATE_SECTION_CODE", "section", "flagged",
+         "Same section_code used by two sections in one term that aren't cancelled (a cancelled section's code "
+         "may be reused)."),
     Rule("SECTION_STATUS_CONFLICT", "section", "flagged",
          "Section Completed in an unfinished term, or Open in a Closed term."),
     Rule("INACTIVE_COURSE_SCHEDULED", "section", "flagged",
-         "Inactive course has a section in an Active or Planning term."),
+         "Inactive course has a section, not cancelled, in an Active or Planning term."),
     Rule("STUDENT_PROGRAM_MISMATCH", "student", "flagged",
          "Student's department or degree level differs from their program's."),
     Rule("ACTIVITY_OUTSIDE_TERM", "student_activity", "flagged",
-         "Activity timestamp falls outside the section's term dates."),
+         f"Activity more than {ACTIVITY_GRACE_DAYS} days before the section's term starts or after it ends "
+         "(course sites open a little early and stay open for final work and grading)."),
     Rule("ACTIVITY_WITHOUT_ENROLLMENT", "student_activity", "flagged",
          "Activity for a student with no enrollment in that section."),
     Rule("INTEGRATION_RESULT_STATUS_MISMATCH", "integration_event", "flagged",
@@ -109,8 +115,12 @@ def check_enrollments(enr: pd.DataFrame, sections: pd.DataFrame, terms: pd.DataF
     issues += _issues(df, score.notna() & low.notna() & outside, "GRADE_SCORE_MISMATCH", pk,
                       ("final_grade", "final_score"))
 
-    dup = df.duplicated(subset=["student_id", "course_id", "term_id"], keep=False)
-    issues += _issues(df, dup, "DUPLICATE_COURSE_IN_TERM", pk, ("student_id", "course_id", "term_id"))
+    # Only seats count: waitlisted in one section then enrolled in another, or dropped and re-enrolled, is normal.
+    seat = status.isin(SEAT_STATUSES).fillna(False).astype(bool)
+    dup = seat & df.loc[seat].duplicated(subset=["student_id", "course_id", "term_id"], keep=False) \
+        .reindex(df.index, fill_value=False)
+    issues += _issues(df, dup, "DUPLICATE_COURSE_IN_TERM", pk,
+                      ("student_id", "course_id", "term_id", "enrollment_status", "section_id"))
 
     return df[ENROLLMENTS.load_columns].copy(), issues
 
@@ -124,15 +134,17 @@ def check_sections(sections: pd.DataFrame, courses: pd.DataFrame, terms: pd.Data
           .merge(terms[["term_id", "status"]].rename(columns={"status": "term_status"}), on="term_id")
           .merge(courses[["course_id", "status"]].rename(columns={"status": "course_status"}), on="course_id"))
     df["seats_taken"] = df["seats_taken"].fillna(0).astype(int)
+    live = (df["status"] != "Cancelled").fillna(True).astype(bool)
 
-    issues = _issues(df, df["seats_taken"] > df["capacity"], "SECTION_OVER_CAPACITY", pk,
+    issues = _issues(df, live & (df["seats_taken"] > df["capacity"]), "SECTION_OVER_CAPACITY", pk,
                      ("seats_taken", "capacity"))
-    issues += _issues(df, df.duplicated(subset=["section_code", "term_id"], keep=False),
-                      "DUPLICATE_SECTION_CODE", pk, ("section_code", "term_id"))
+    code_twice = df.loc[live].duplicated(subset=["section_code", "term_id"], keep=False)
+    issues += _issues(df, live & code_twice.reindex(df.index, fill_value=False), "DUPLICATE_SECTION_CODE", pk,
+                      ("section_code", "term_id"))
     conflict = (((df["status"] == "Completed") & (df["term_status"] != "Closed"))
                 | ((df["status"] == "Open") & (df["term_status"] == "Closed")))
     issues += _issues(df, conflict, "SECTION_STATUS_CONFLICT", pk, ("status", "term_status"))
-    issues += _issues(df, (df["course_status"] == "Inactive") & df["term_status"].isin(OPEN_TERM_STATUSES),
+    issues += _issues(df, live & (df["course_status"] == "Inactive") & df["term_status"].isin(OPEN_TERM_STATUSES),
                       "INACTIVE_COURSE_SCHEDULED", pk, ("course_id", "term_status"))
     return issues
 
@@ -154,8 +166,9 @@ def check_activity(activity: pd.DataFrame, sections: pd.DataFrame, terms: pd.Dat
     df = (activity.merge(sections[["section_id", "term_id"]], on="section_id")
           .merge(terms[["term_id", "start_date", "end_date"]], on="term_id"))
     day = df["event_at"].dt.tz_convert(None).dt.normalize()
-    issues = _issues(df, (day < df["start_date"]) | (day > df["end_date"]), "ACTIVITY_OUTSIDE_TERM", pk,
-                     ("event_at", "term_id"))
+    grace = pd.Timedelta(days=ACTIVITY_GRACE_DAYS)
+    outside = (day < df["start_date"] - grace) | (day > df["end_date"] + grace)
+    issues = _issues(df, outside, "ACTIVITY_OUTSIDE_TERM", pk, ("event_at", "term_id"))
     enrolled = enrollments[["student_id", "section_id"]].drop_duplicates().assign(_enrolled=True)
     df = df.merge(enrolled, on=["student_id", "section_id"], how="left")
     issues += _issues(df, df["_enrolled"].isna(), "ACTIVITY_WITHOUT_ENROLLMENT", pk,

@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy import Connection, text
 
+from app.core.errors import NotFoundError
 from app.etl.quality import RULES
 from app.integration.lms_sync import status as lms_status
 
@@ -31,20 +32,72 @@ def _json(value: Any) -> Any:
     return json.loads(value) if isinstance(value, str) else value
 
 
+_BATCH_COLS = """load_batch_id, source_file, scope, left(file_sha256, 12) AS file_sha256_prefix, status,
+               started_at, finished_at, extract(epoch FROM finished_at - started_at)::float AS duration_s,
+               stats, error"""
+
+
+def _batch_row(r: Any) -> dict[str, Any]:
+    d = dict(r)
+    tables = (_json(d.pop("stats")) or {}).get("tables", {})
+    d["rows_read"] = sum(t.get("read", 0) for t in tables.values())
+    d["rows_rejected"] = sum(t.get("rejected", 0) for t in tables.values())
+    d["rows_inserted"] = sum(t.get("inserted", 0) for t in tables.values())
+    d["rows_updated"] = sum(t.get("updated", 0) for t in tables.values())
+    return d
+
+
 def load_history(conn: Connection, limit: int = 10) -> list[dict[str, Any]]:
-    rows = conn.execute(text("""
-        SELECT load_batch_id, source_file, left(file_sha256, 12) AS file_sha256_prefix, status, started_at,
-               finished_at, extract(epoch FROM finished_at - started_at)::float AS duration_s, stats, error
-        FROM etl.load_batch ORDER BY load_batch_id DESC LIMIT :limit"""), {"limit": limit}).mappings().all()
+    rows = conn.execute(text(f"SELECT {_BATCH_COLS} FROM etl.load_batch ORDER BY load_batch_id DESC LIMIT :limit"),
+                        {"limit": limit}).mappings().all()
+    return [_batch_row(r) for r in rows]
+
+
+def load_detail(conn: Connection, batch_id: int) -> dict[str, Any]:
+    """One load: what it read, wrote and rejected per table, and its findings per rule."""
+    from app.etl.sources import LABELS
+
+    row = conn.execute(text(f"SELECT {_BATCH_COLS} FROM etl.load_batch WHERE load_batch_id = :b"),
+                       {"b": batch_id}).mappings().first()
+    if row is None:
+        raise NotFoundError("load batch", batch_id)
+    stats = (_json(row["stats"]) or {}).get("tables", {})
+    keys = ("read", "accepted", "rejected", "inserted", "updated", "unchanged", "missing_from_source")
+    tables = [{"table": name, "label": LABELS.get(name, name), **{k: t.get(k) for k in keys}}
+              for name, t in stats.items()]
+    rules = conn.execute(text("""
+        SELECT rule_code, action, entity, count(*)::int AS findings,
+               count(*) FILTER (WHERE details ? 'from_load_batch')::int AS carried_over
+        FROM etl.dq_issue WHERE load_batch_id = :b
+        GROUP BY 1, 2, 3
+        ORDER BY array_position(ARRAY['rejected', 'corrected', 'flagged'], action), findings DESC, rule_code"""),
+                         {"b": batch_id}).mappings().all()
+    return {"batch": _batch_row(row), "tables": tables,
+            "rules": [{**dict(r), "description": RULE_DESCRIPTIONS.get(r["rule_code"], "")} for r in rules]}
+
+
+def load_findings(conn: Connection, batch_id: int, action: str | None, rule_code: str | None,
+                  limit: int) -> list[dict[str, Any]]:
+    """Findings of one load, with the file row (number and values) behind each rejection."""
+    from app.quality_export import file_rows
+
+    if conn.execute(text("SELECT 1 FROM etl.load_batch WHERE load_batch_id = :b"), {"b": batch_id}).first() is None:
+        raise NotFoundError("load batch", batch_id)
+    rows = [dict(r) for r in conn.execute(text("""
+        SELECT dq_issue_id, load_batch_id, rule_code, entity, entity_id, action, message, details FROM etl.dq_issue
+        WHERE load_batch_id = :b AND (CAST(:a AS text) IS NULL OR action = :a)
+          AND (CAST(:r AS text) IS NULL OR rule_code = :r)
+        ORDER BY array_position(ARRAY['rejected', 'corrected', 'flagged'], action), rule_code,
+                 entity_id NULLS LAST, dq_issue_id
+        LIMIT :n"""), {"b": batch_id, "a": action, "r": rule_code, "n": limit}).mappings().all()]
+    in_file = file_rows(conn, rows)
     out = []
-    for r in rows:
-        d = dict(r)
-        tables = (_json(d.pop("stats")) or {}).get("tables", {})
-        d["rows_read"] = sum(t.get("read", 0) for t in tables.values())
-        d["rows_rejected"] = sum(t.get("rejected", 0) for t in tables.values())
-        d["rows_inserted"] = sum(t.get("inserted", 0) for t in tables.values())
-        d["rows_updated"] = sum(t.get("updated", 0) for t in tables.values())
-        out.append(d)
+    for n, r in enumerate(rows):
+        details = _json(r.pop("details")) or {}
+        row_num, values = in_file.get(n, (None, None))
+        out.append({**r, "details": {k: v for k, v in details.items() if k not in ("row", "from_load_batch")},
+                    "file_row": row_num if row_num is not None else details.get("row"),
+                    "file_values": values, "from_load_batch": details.get("from_load_batch")})
     return out
 
 
@@ -114,6 +167,18 @@ def snapshot(conn: Connection) -> dict[str, Any]:
                 WHERE k.revoked_at IS NULL AND k.expires_at > now() AND u.is_active)::int AS active_api_keys"""
     )).mappings().first()
 
+    ingest = {r["status"]: r["n"] for r in conn.execute(text(
+        "SELECT status, count(*)::int AS n FROM etl.ingestions WHERE received_at > now() - interval '24 hours' "
+        "GROUP BY 1")).mappings().all()}
+    oldest_ingest = conn.execute(text(
+        "SELECT extract(epoch FROM now() - min(received_at))::float FROM etl.ingestions "
+        "WHERE status IN ('queued', 'loading')")).scalar_one()
+    ai = conn.execute(text("""
+        SELECT count(*) FILTER (WHERE status = 'answered')::int AS answered,
+               count(*) FILTER (WHERE status = 'failed')::int AS failed,
+               COALESCE(sum(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)), 0)::int AS tokens
+        FROM ai.interactions WHERE created_at > now() - interval '24 hours'""")).mappings().one()
+
     dq = data_quality_summary(conn)
     return {
         "etl": {
@@ -136,4 +201,10 @@ def snapshot(conn: Connection) -> dict[str, Any]:
         "forecast": forecast_out,
         "auth": dict(auth) if auth else {},
         "lms": lms_status(conn, recent_rejects=0),
+        "ingest": {
+            "by_status_24h": {s: ingest.get(s, 0)
+                              for s in ("queued", "loading", "succeeded", "failed", "invalid", "duplicate")},
+            "oldest_waiting_age_s": oldest_ingest,
+        },
+        "assistant": {"answered_24h": ai["answered"], "failed_24h": ai["failed"], "tokens_24h": ai["tokens"]},
     }

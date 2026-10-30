@@ -12,6 +12,15 @@ x-backend: &backend
     POSTGRES_PORT: "5432"
     SIS_BASE_URL: http://mock-sis:9000
     LMS_BASE_URL: http://mock-lms:9100
+    # Landing zone. Default: the local Azurite emulator, with its public, well-known development key
+    # (not a secret). For a real storage account set AZURE_STORAGE_CONNECTION_STRING in .env, or leave
+    # it empty and set AZURE_STORAGE_BLOB_URL / AZURE_STORAGE_QUEUE_URL to use Entra ID.
+    # Plain-language features: a local model served by Ollama (`make ai` starts it and downloads the model).
+    # Set LLM_PROVIDER to openai or azure in .env to use a hosted API instead, or to empty to turn them off.
+    LLM_PROVIDER: ${LLM_PROVIDER-ollama}
+    LLM_BASE_URL: ${LLM_BASE_URL-http://ollama:11434}
+    LLM_MODEL: ${LLM_MODEL-qwen2.5:7b}
+    AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;}
 
 services:
   db:
@@ -125,6 +134,35 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # The landing zone, locally: Microsoft's Azure Storage emulator (Blob + Queue). Published on 127.0.0.1
+  # so Azure Storage Explorer can browse it.
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.33.0
+    command: ["azurite", "--blobHost", "0.0.0.0", "--queueHost", "0.0.0.0", "--location", "/data",
+              "--skipApiVersionCheck", "--loose"]
+    ports:
+      - "127.0.0.1:${AZURITE_BLOB_PORT:-10000}:10000"
+      - "127.0.0.1:${AZURITE_QUEUE_PORT:-10001}:10001"
+    volumes:
+      - azuritedata:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(10000,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Loads workbooks that arrive in the landing zone (blob-created events, plus a periodic scan).
+  ingest:
+    <<: *backend
+    command: ["python", "-m", "app.ingest.service"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      azurite:
+        condition: service_healthy
+    restart: unless-stopped
+
   web:
     build:
       context: ./web
@@ -217,9 +255,42 @@ services:
       - ./load:/scripts:ro
       - ./load/results:/results
 
+  # Local LLM for the plain-language features. Opt-in (`make ai`): the model is a few GB.
+  # The context is raised from Ollama's default so the tool definitions and results fit in one request.
+  ollama:
+    image: ollama/ollama:0.23.4
+    profiles: ["ai"]
+    environment:
+      OLLAMA_CONTEXT_LENGTH: "16384"
+      OLLAMA_KEEP_ALIVE: "30m"
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollamadata:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # Downloads LLM_MODEL into the ollama volume (once; later runs find it and finish at once).
+  ollama-pull:
+    image: ollama/ollama:0.23.4
+    profiles: ["ai"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${LLM_MODEL:-qwen2.5:7b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
 volumes:
+  ollamadata:
   pgdata:
   sisdata:
   lmsdata:
+  azuritedata:
   promdata:
   grafanadata:

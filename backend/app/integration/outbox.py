@@ -83,9 +83,9 @@ def publication_for_run(conn: Connection, run_id: int) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
-def list_outbox(conn: Connection, limit: int) -> list[dict[str, Any]]:
-    rows = conn.execute(text(f"SELECT {OUTBOX_COLS} FROM integration.outbox ORDER BY outbox_id DESC LIMIT :limit"),
-                        {"limit": limit}).mappings().all()
+def list_outbox(conn: Connection, limit: int, offset: int = 0) -> list[dict[str, Any]]:
+    rows = conn.execute(text(f"SELECT {OUTBOX_COLS} FROM integration.outbox ORDER BY outbox_id DESC "
+                             "LIMIT :limit OFFSET :offset"), {"limit": limit, "offset": offset}).mappings().all()
     return [dict(r) for r in rows]
 
 
@@ -107,7 +107,8 @@ def retry_failed(conn: Connection, outbox_id: int, extra_attempts: int) -> dict[
     return dict(row)
 
 
-def list_events(conn: Connection, source: str, outbox_id: int | None, limit: int) -> list[dict[str, Any]]:
+def list_events(conn: Connection, source: str, outbox_id: int | None, limit: int,
+                offset: int = 0) -> list[dict[str, Any]]:
     rows = conn.execute(text("""
         SELECT integration_event_id, source, target_system, event_type, idempotency_key, attempt_number,
                result, http_status, requested_at, completed_at, error_message, request_id, outbox_id
@@ -115,7 +116,8 @@ def list_events(conn: Connection, source: str, outbox_id: int | None, limit: int
         WHERE (:source = 'all' OR source = :source)
           AND (CAST(:outbox AS bigint) IS NULL OR outbox_id = :outbox)
         ORDER BY requested_at DESC, integration_event_id DESC
-        LIMIT :limit"""), {"source": source, "outbox": outbox_id, "limit": limit}).mappings().all()
+        LIMIT :limit OFFSET :offset"""),
+        {"source": source, "outbox": outbox_id, "limit": limit, "offset": offset}).mappings().all()
     return [dict(r) for r in rows]
 
 

@@ -15,6 +15,9 @@ SNAPSHOT = {
     "auth": {"active_sessions": 3, "failed_logins_24h": 7, "locked_accounts": 0},
     "lms": {"last_success_ts": 1_793_000_200.0, "consecutive_failures": 2, "events_received": 450,
             "events_rejected": 9},
+    "ingest": {"by_status_24h": {"queued": 0, "loading": 0, "succeeded": 3, "failed": 1, "invalid": 0,
+                                 "duplicate": 1}, "oldest_waiting_age_s": None},
+    "assistant": {"answered_24h": 12, "failed_24h": 1, "tokens_24h": 34_000},
 }
 
 
@@ -39,6 +42,10 @@ def test_metrics_expose_request_and_state_series(monkeypatch):
     assert "enrollment_lms_sync_consecutive_failures 2.0" in body
     assert 'enrollment_lms_events_total{outcome="stored"} 450.0' in body
     assert 'enrollment_lms_events_total{outcome="rejected"} 9.0' in body
+    assert 'enrollment_ingestions_24h{status="failed"} 1.0' in body
+    assert "enrollment_ingest_oldest_waiting_age_seconds 0.0" in body
+    assert 'enrollment_assistant_requests_24h{status="answered"} 12.0' in body
+    assert "enrollment_assistant_tokens_24h 34000.0" in body
 
 
 def test_metrics_report_db_down_instead_of_failing(monkeypatch):

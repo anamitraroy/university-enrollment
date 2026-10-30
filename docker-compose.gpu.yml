@@ -1,0 +1,10 @@
+# Optional: run the local model on an NVIDIA GPU (needs the NVIDIA Container Toolkit). Used by `make ai GPU=1`.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

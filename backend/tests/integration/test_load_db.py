@@ -42,9 +42,12 @@ def test_second_load_is_a_no_op(conn, sheets):
     _load(conn, sheets, result)
     writes = _load(conn, sheets, result)
     assert sum(w["inserted"] + w["updated"] for w in writes.values()) == 0
+    # Every workbook enrollment is stored once. Not "the table has 5,000 rows": uploads of one data type can
+    # add enrollments the workbook doesn't have, and a reload reports them, it doesn't delete them.
+    ids = [int(i) for i in result.frames["enrollment"]["enrollment_id"]]
     with conn.cursor() as cur:
-        cur.execute("SELECT count(*) FROM core.enrollments")
-        assert cur.fetchone()[0] == 5000
+        cur.execute("SELECT count(*) FROM core.enrollments WHERE enrollment_id = ANY(%s)", (ids,))
+        assert cur.fetchone()[0] == len(ids) == 5000
 
 
 def test_failed_load_rolls_back(conn, sheets):

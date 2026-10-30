@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api import assistant as assistant_api
+from app.api import landing
 from app.api.auth import audit_router, keys_router, users_router
 from app.api.auth import router as auth_router
 from app.api.errors import register_error_handlers
@@ -37,6 +39,8 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(audit_router)
     app.include_router(keys_router)
+    app.include_router(landing.router)
+    app.include_router(assistant_api.router)
     app.include_router(api)
     return app
 

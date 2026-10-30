@@ -43,19 +43,25 @@ def coerce_column(raw: pd.Series, col: Column) -> tuple[pd.Series, pd.Series]:
             return num.where(~bad).astype("Int64"), _bool(bad, raw.index)
         return num.where(~bad).astype("Float64"), _bool(bad, raw.index)
 
-    dt = pd.to_datetime(raw, errors="coerce")
-    bad = _bool(present & dt.isna(), raw.index)
+    # format="mixed": each value is parsed on its own, so a CSV whose rows were written in different
+    # formats (or an export mixing offsets) isn't rejected wholesale because of its first row.
     if col.type == "date":
-        return dt.dt.normalize(), bad
-    if dt.dt.tz is None:
-        dt = dt.dt.tz_localize("UTC")  # source timestamps carry no zone; the platform standard is UTC
-    return dt, bad
+        dt = pd.to_datetime(raw, errors="coerce", format="mixed")
+        return dt.dt.normalize(), _bool(present & dt.isna(), raw.index)
+    # Values without a zone are UTC (the platform standard; the workbook's timestamps carry none).
+    dt = pd.to_datetime(raw, errors="coerce", format="mixed", utc=True)
+    return dt, _bool(present & dt.isna(), raw.index)
 
 
 def validate_table(
-    raw: pd.DataFrame, spec: TableSpec, accepted_keys: Mapping[str, set[int]]
+    raw: pd.DataFrame, spec: TableSpec, accepted_keys: Mapping[str, set[int]],
+    existing: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, list[Issue]]:
-    """Validate one sheet. Returns (accepted typed rows, issues). Rejected rows are excluded."""
+    """Validate one sheet. Returns (accepted typed rows, issues). Rejected rows are excluded.
+
+    `existing` (partial uploads): the table's current rows in the database. A unique value already used by
+    another stored row is rejected, as is an id that belongs to a row the running system created.
+    """
     df = pd.DataFrame(index=raw.index)
     bad_types: dict[str, pd.Series] = {}
     for col in spec.columns:
@@ -71,7 +77,7 @@ def validate_table(
         if mask.any():
             issues.extend(from_mask(frame, mask, entity=spec.name, pk=spec.pk, rule_code=rule,
                                     severity="error", action="rejected", message=message,
-                                    detail_cols=cols, extra=extra))
+                                    detail_cols=cols, extra=extra, row_numbers=True))
             rejected |= mask
 
     for col in spec.columns:
@@ -103,6 +109,19 @@ def validate_table(
         # Every copy is rejected: with conflicting rows there is no safe way to pick a winner.
         reject(complete & df.duplicated(subset=cols, keep=False), "DUPLICATE_KEY",
                f"duplicate value for key ({', '.join(cols)})", tuple(cols))
+
+    if existing is not None and len(existing):
+        others = existing.loc[~existing[spec.pk].isin(df[spec.pk].dropna())]
+        for key in spec.unique:
+            cols = list(key)
+            taken = pd.MultiIndex.from_frame(others[cols].dropna().astype(object))
+            mask = pd.MultiIndex.from_frame(df[cols].astype(object)).isin(taken)
+            reject(_bool(mask, df.index) & df[cols].notna().all(axis=1), "DUPLICATE_KEY",
+                   f"({', '.join(cols)}) is already used by another stored {spec.name}", tuple(cols))
+        if "source" in existing.columns:
+            system = existing.loc[existing["source"] != "dataset", spec.pk]
+            reject(df[spec.pk].isin(system), "DUPLICATE_KEY",
+                   f"{spec.pk} belongs to a row the running system created", (spec.pk,))
 
     for fk in spec.fks:
         parent_keys = accepted_keys.get(fk.ref_table, set())

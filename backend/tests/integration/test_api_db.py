@@ -73,6 +73,21 @@ def test_term_trends_match_course_level_totals(client):
     assert all(len(d["terms"]) == 6 for d in depts)
 
 
+def test_a_department_drill_down_adds_up_to_its_totals(client):
+    depts = client.get("/api/v1/trends/departments").json()
+    dept = max(depts, key=lambda d: sum(t["demand"] for t in d["terms"]))
+    r = client.get(f"/api/v1/trends/departments/{dept['department_id']}")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["department_name"] == dept["department_name"] and body["terms"] == dept["terms"]
+    assert body["courses"] and all(len(c["terms"]) == 6 for c in body["courses"])
+    for i, total in enumerate(body["terms"]):        # its courses' demand and sections add up to the department's
+        assert sum(c["terms"][i]["demand"] for c in body["courses"]) == total["demand"]
+        assert sum(c["terms"][i]["sections"] for c in body["courses"]) == total["sections"]
+        assert all(c["terms"][i]["offered"] == (c["terms"][i]["sections"] > 0) for c in body["courses"])
+    assert client.get("/api/v1/trends/departments/999999").status_code == 404
+
+
 def test_forecast_run_and_latest(client):
     r = client.post("/api/v1/forecasts", json={})
     assert r.status_code == 201
@@ -96,7 +111,8 @@ def test_ops_endpoints_match_their_response_models(client):
     s = client.get("/api/v1/ops/summary")
     assert s.status_code == 200, s.text
     body = s.json()
-    assert set(body) == {"etl", "data_quality", "outbox", "integration", "forecast", "auth", "lms"}
+    assert set(body) == {"etl", "data_quality", "outbox", "integration", "forecast", "auth", "lms", "ingest",
+                         "assistant"}
     assert body["etl"]["last_success_batch_id"] is not None          # make up has loaded the workbook
     assert set(body["outbox"]["by_status"]) == {"pending", "in_flight", "delivered", "failed"}
     assert body["lms"]["consecutive_failures"] >= 0 and "recent_rejects" not in body["lms"]
@@ -111,3 +127,17 @@ def test_ops_endpoints_match_their_response_models(client):
     for rule in body["data_quality"]["rules"]:
         r = client.get(f"/api/v1/ops/data-quality/{rule['rule_code']}", params={"limit": 5})
         assert r.status_code == 200, (rule["rule_code"], r.text)
+
+
+def test_integration_logs_page_without_gaps_or_overlaps(client):
+    """Pages of 5 make up the page of 10. The LMS sync keeps adding rows at the top, so a run that a new row
+    shifted is tried again."""
+    paths = ("/api/v1/integrations/events?source=all", "/api/v1/integrations/outbox?",
+             "/api/v1/integrations/lms/rejects?")
+    for path in paths:
+        for _ in range(3):
+            whole = client.get(f"{path}&limit=10&offset=0").json()
+            first, second = (client.get(f"{path}&limit=5&offset={o}").json() for o in (0, 5))
+            if first + second == whole:
+                break
+        assert first + second == whole and len(whole) <= 10, path

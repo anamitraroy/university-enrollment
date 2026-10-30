@@ -32,7 +32,7 @@ def test_required_missing_and_blank_string_rejected():
 def test_bad_type_reports_raw_value():
     _, issues = validate_table(_programs(required_credits="lots"), PROGRAMS, {"department": {1}})
     assert _rules(issues) == ["INVALID_TYPE"]
-    assert issues[0].details == {"required_credits": "lots"}
+    assert issues[0].details == {"required_credits": "lots", "row": 0}     # the file row, to find it again
 
 
 def test_fractional_integer_rejected():

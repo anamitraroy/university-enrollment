@@ -1,6 +1,8 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
+import { LoadMore } from "../components/LoadMore";
+import { usePagedList } from "../lib/usePagedList";
 import { api } from "../api/client";
 import type { IntegrationSummary, OutboxEntry } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -123,33 +125,45 @@ function LmsSync() {
             <StatTile label="Failures in a row" value={fmtInt(sync.data.consecutive_failures)}
               sub={sync.data.last_error ?? "last fetch succeeded"} />
           </div>
-          {sync.data.recent_rejects.length > 0 && (
-            <div className="table-wrap">
-              <table>
-                <caption className="muted" style={{ textAlign: "left" }}>Latest rejected events</caption>
-                <thead><tr><th>Received</th><th>LMS event</th><th>Reason</th></tr></thead>
-                <tbody>
-                  {sync.data.recent_rejects.map((r) => (
-                    <tr key={r.reject_id}>
-                      <td>{time(r.received_at)}</td>
-                      <td><code className="muted">{r.external_id}</code></td>
-                      <td className="wrap">{r.reason}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          {sync.data.recent_rejects.length > 0 && <LmsRejects />}
         </>
       )}
     </section>
   );
 }
 
+function LmsRejects() {
+  const list = usePagedList(["integrations", "lms", "rejects"], (limit, offset) => api.lmsRejects(limit, offset),
+    { refetchInterval: 15_000 });
+  if (list.query.isError) return <ErrorState error={list.query.error} />;
+  return (
+    <div className="table-wrap">
+      <table>
+        <caption className="muted" style={{ textAlign: "left" }}>Latest rejected events</caption>
+        <thead><tr><th>Received</th><th>LMS event</th><th>Reason</th></tr></thead>
+        <tbody>
+          {list.rows.map((r) => (
+            <tr key={r.reject_id}>
+              <td>{time(r.received_at)}</td>
+              <td><code className="muted">{r.external_id}</code></td>
+              <td className="wrap">{r.reason}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <LoadMore shown={list.rows.length} hasMore={list.hasMore} expanded={list.expanded} noun="rejected events"
+        loading={list.query.isFetching && list.query.isPlaceholderData} onMore={list.loadMore} onAll={list.loadAll}
+        onFewer={list.reset} />
+    </div>
+  );
+}
+
 function Outbox({ selected, onSelect }: { selected?: number; onSelect: (id?: number) => void }) {
   const queryClient = useQueryClient();
   const { isAdmin } = useAuth();
-  const outbox = useQuery({ queryKey: ["integrations", "outbox"], queryFn: api.outbox, refetchInterval: LIVE_MS });
+  const list = usePagedList(["integrations", "outbox"], (limit, offset) => api.outbox(limit, offset),
+    { refetchInterval: LIVE_MS });
+  const outbox = list.query;
   const retry = useMutation({
     mutationFn: (id: number) => api.retryOutbox(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["integrations"] }),
@@ -164,10 +178,10 @@ function Outbox({ selected, onSelect }: { selected?: number; onSelect: (id?: num
       {retry.isError && <ErrorState error={retry.error} title="Retry failed" />}
       {outbox.isPending && <LoadingBlock label="Loading deliveries" />}
       {outbox.isError && <ErrorState error={outbox.error} />}
-      {outbox.isSuccess && outbox.data.length === 0 && (
+      {outbox.isSuccess && list.rows.length === 0 && (
         <EmptyState>Nothing published yet. Publish a forecast from the <Link to="/forecast">Forecast</Link> page.</EmptyState>
       )}
-      {outbox.isSuccess && outbox.data.length > 0 && (
+      {outbox.isSuccess && list.rows.length > 0 && (
         <div className="table-wrap">
           <table>
             <thead>
@@ -175,7 +189,7 @@ function Outbox({ selected, onSelect }: { selected?: number; onSelect: (id?: num
                 <th>Last error</th><th>Updated</th><th /></tr>
             </thead>
             <tbody>
-              {outbox.data.map((o: OutboxEntry) => (
+              {list.rows.map((o: OutboxEntry) => (
                 <tr key={o.outbox_id} className={o.outbox_id === selected ? "selected" : undefined}>
                   <td>{o.outbox_id}</td>
                   <td>
@@ -200,6 +214,9 @@ function Outbox({ selected, onSelect }: { selected?: number; onSelect: (id?: num
               ))}
             </tbody>
           </table>
+          <LoadMore shown={list.rows.length} hasMore={list.hasMore} expanded={list.expanded} noun="deliveries"
+            loading={list.query.isFetching && list.query.isPlaceholderData} onMore={list.loadMore}
+            onAll={list.loadAll} onFewer={list.reset} />
         </div>
       )}
     </section>
@@ -207,11 +224,9 @@ function Outbox({ selected, onSelect }: { selected?: number; onSelect: (id?: num
 }
 
 function Attempts({ outboxId, onClear }: { outboxId?: number; onClear: () => void }) {
-  const events = useQuery({
-    queryKey: ["integrations", "events", outboxId ?? "all"],
-    queryFn: () => api.integrationEvents("app", outboxId, 100),
-    refetchInterval: LIVE_MS,
-  });
+  const list = usePagedList(["integrations", "events", outboxId ?? "all"],
+    (limit, offset) => api.integrationEvents("app", outboxId, limit, offset), { refetchInterval: LIVE_MS });
+  const events = list.query;
   return (
     <section className="section card" aria-labelledby="attempts-h">
       <div className="section-head">
@@ -220,8 +235,8 @@ function Attempts({ outboxId, onClear }: { outboxId?: number; onClear: () => voi
       </div>
       {events.isPending && <LoadingBlock label="Loading attempts" />}
       {events.isError && <ErrorState error={events.error} />}
-      {events.isSuccess && events.data.length === 0 && <EmptyState>No attempts yet.</EmptyState>}
-      {events.isSuccess && events.data.length > 0 && (
+      {events.isSuccess && list.rows.length === 0 && <EmptyState>No attempts yet.</EmptyState>}
+      {events.isSuccess && list.rows.length > 0 && (
         <div className="table-wrap">
           <table>
             <thead>
@@ -230,7 +245,7 @@ function Attempts({ outboxId, onClear }: { outboxId?: number; onClear: () => voi
                 <th className="num">HTTP</th><th>Error</th><th>Request ID</th></tr>
             </thead>
             <tbody>
-              {events.data.map((e) => (
+              {list.rows.map((e) => (
                 <tr key={e.integration_event_id}>
                   <td>{time(e.requested_at)}</td>
                   <td>{e.target_system}<div className="muted">{e.event_type}</div></td>
@@ -244,6 +259,9 @@ function Attempts({ outboxId, onClear }: { outboxId?: number; onClear: () => voi
               ))}
             </tbody>
           </table>
+          <LoadMore shown={list.rows.length} hasMore={list.hasMore} expanded={list.expanded} noun="attempts"
+            loading={list.query.isFetching && list.query.isPlaceholderData} onMore={list.loadMore}
+            onAll={list.loadAll} onFewer={list.reset} />
         </div>
       )}
     </section>

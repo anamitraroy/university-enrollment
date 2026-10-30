@@ -116,6 +116,8 @@ def test_every_openapi_schema_is_generated():
 
     published = set(create_app().openapi()["components"]["schemas"])
     published -= {"HTTPValidationError", "ValidationError"}  # FastAPI's own 422 body
+    # FastAPI's own multipart form bodies (file uploads): the client sends FormData, not a typed JSON body
+    published = {n for n in published if not n.startswith("Body_")}
     generated = ts.generate()
     missing = [n for n in sorted(published) if f"export interface {ts.ts_name(n)} " not in generated
                and f"export type {ts.ts_name(n)} " not in generated]

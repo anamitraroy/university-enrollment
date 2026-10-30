@@ -25,6 +25,8 @@ def test_known_dataset_issues_are_detected(result):
     assert counts["SECTION_OVER_CAPACITY"] == 11
     assert counts["INACTIVE_COURSE_SCHEDULED"] == 23
     assert counts["DUPLICATE_SECTION_CODE"] == 16
+    assert counts["DUPLICATE_COURSE_IN_TERM"] == 48        # two seats in one course; waitlist/drop + seat isn't
+    assert counts["ACTIVITY_OUTSIDE_TERM"] == 7013         # more than 14 days outside the term
     assert counts["ENROLLED_AFTER_TERM_END"] > 1500
 
 

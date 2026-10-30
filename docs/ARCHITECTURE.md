@@ -2,7 +2,7 @@
 
 ## System overview
 
-PostgreSQL is the shared contract between every component. The browser talks only to nginx; only background services call the external systems: the worker pushes forecasts to the SIS, and the LMS sync pulls student activity from the LMS.
+PostgreSQL is the shared contract between every component. The browser talks only to nginx; only background services call the external systems: the worker pushes forecasts to the SIS, and the LMS sync pulls student activity from the LMS. Two Azure services are optional: Blob Storage with a Storage Queue as the landing zone for new workbooks (Azurite locally), read by the ingest service; and an LLM for plain-language answers and summaries: a local open-weights model served by Ollama (`make ai`), or a hosted API.
 
 ```mermaid
 flowchart LR
@@ -19,6 +19,7 @@ flowchart LR
         M[migrate<br/>Alembic + bootstrap admin]
         E[ETL<br/>validate · flag · load]
         F[Forecast<br/>backtest · predict]
+        I[Ingest<br/>events · scan · load]
     end
     subgraph Data
         PG[(PostgreSQL 16<br/>raw · etl · core · analytics<br/>integration · auth)]
@@ -27,8 +28,12 @@ flowchart LR
         S[Mock SIS<br/>own service and storage]
         L[Mock LMS<br/>activity feed, own storage]
     end
+    subgraph Optional["Optional services"]
+        AZ[(Blob Storage · Storage Queue<br/>Azurite locally)]
+        AO[LLM<br/>Ollama, or a hosted API<br/>chat + tool calling]
+    end
     X[/Excel workbook/]
-    P[Prometheus<br/>18 alert rules]
+    P[Prometheus<br/>21 alert rules]
     G[Grafana<br/>provisioned dashboard]
 
     B -- HTTPS, session cookie --> N
@@ -41,6 +46,10 @@ flowchart LR
     W -- POST + Idempotency-Key --> S
     LS -- GET ?after=cursor --> L
     LS <-- rows, rejects, cursor --> PG
+    API -- upload blob · BlobCreated event --> AZ
+    AZ -- events, incoming/ --> I
+    I <-- ingestions, load, forecast --> PG
+    API -- question + tool results --> AO
     P -. scrape /metrics every 15 s .-> API
     G -. PromQL .-> P
 ```
@@ -54,6 +63,8 @@ flowchart LR
     sis[mock-sis healthy] --> worker
     migrate --> lmssync[lms-sync]
     lms[mock-lms healthy] --> lmssync
+    migrate --> ingest
+    azurite[azurite healthy] --> ingest
 ```
 
 ## Data flow and layers
@@ -101,6 +112,10 @@ erDiagram
     USERS ||--o{ SESSIONS : has
     USERS ||--o{ API_KEYS : owns
     USERS ||--o{ AUDIT_LOG : "acts in"
+    USERS ||--o{ INGESTIONS : uploads
+    INGESTIONS |o--o| LOAD_BATCH : "loaded as"
+    INGESTIONS |o--o| FORECAST_RUN : "then forecast"
+    USERS ||--o{ AI_INTERACTIONS : asks
 
     DEPARTMENTS { int department_id PK
                   text department_code UK
@@ -171,8 +186,24 @@ erDiagram
                          text result }
     LOAD_BATCH { bigint load_batch_id PK
                  char file_sha256
+                 text scope "workbook or one data type"
                  text status
                  jsonb stats }
+    INGESTIONS { bigint ingestion_id PK
+                 text blob_name "UK with etag"
+                 text etag
+                 char file_sha256
+                 text data_type "workbook or one data type"
+                 text status "queued to succeeded, duplicate, invalid, failed"
+                 text trigger "upload, event or scan"
+                 int attempts }
+    AI_INTERACTIONS { bigint interaction_id PK
+                      text kind "question or summary"
+                      text question
+                      text answer
+                      jsonb tools "calls, arguments, outcome"
+                      int prompt_tokens
+                      text request_id }
     DQ_ISSUE { bigint dq_issue_id PK
                text rule_code
                text action "rejected, flagged, corrected"
@@ -275,6 +306,82 @@ sequenceDiagram
 
 Storing a page and moving the cursor happen in one transaction, so a crash can't lose or double-count a page. The LMS delivers at least once; a repeated event matches an existing `(source, external_id)` and is counted as a duplicate. LMS rows get ids from 1,000,000,000 up, a range the workbook's ids are validated to stay out of, so reloading the workbook never touches them.
 
+## New data through the landing zone
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Admin
+    participant API
+    participant Blob as Blob Storage (landing)
+    participant Q as Storage Queue
+    participant I as Ingest service
+    participant DB as PostgreSQL
+
+    Admin->>API: POST /ingestions (multipart file + data_type, cookie + CSRF)
+    API->>API: admin? format for the data type, ≤ 25 MB
+    API->>Blob: put incoming/[<type>/]<time>-<id>-<name>.xlsx|.csv (never overwrite)
+    API->>DB: ingestion row (queued) · audit
+    API->>Q: BlobCreated event (in Azure: sent by Event Grid instead)
+    API-->>Admin: 202 + ingestion
+    loop every few seconds, plus a scan of incoming/ every 5 min
+        I->>Q: receive events (hidden from others while processed)
+        I->>DB: record (blob, etag) ON CONFLICT DO NOTHING · claim queued → loading
+        alt an older file is still waiting or loading
+            I->>Q: release the event (offered again in 15 s)
+        else claimed
+            I->>Blob: download
+            alt same SHA-256 and data type as the latest successful load
+                I->>DB: duplicate
+            else full workbook
+                I->>DB: validate against the file · flag · load in one transaction (advisory lock)
+            else one data type
+                I->>DB: lock · read stored tables · validate against them · rules over the combined data · upsert
+            end
+            I->>DB: forecast if rows changed · summaries
+        end
+        I->>Blob: move to processed/ (or failed/ if invalid)
+        I->>DB: ingestion finished
+        I->>Q: delete event
+    end
+```
+
+If processing raises (database down, storage unreachable), the row goes back to *queued* and the event is not deleted, so it reappears after its visibility timeout; after 5 attempts the file is marked *failed* with the reason. The scan finds files whose event was lost, oldest first, and fails waiting files whose blob was deleted (otherwise they would hold every later file back).
+
+## A question to the assistant
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as React (Ask page)
+    participant N as nginx
+    participant API
+    participant AO as LLM (Ollama)
+    participant DB as PostgreSQL
+
+    UI->>API: GET /features (is the LLM configured, running, model downloaded?)
+    API->>AO: GET /api/tags (cached 30 s)
+    User->>UI: types a question
+    UI->>N: POST /api/v1/assistant/ask {question} (session + CSRF, or a write API key)
+    N->>API: (this route may take up to 330 s)
+    API->>DB: under 30 requests this hour for this user?
+    loop up to 6 rounds, within 300 s
+        API->>AO: POST /v1/chat/completions (system prompt, question, earlier tool results, 9 tool definitions)
+        alt the model calls tools
+            AO-->>API: tool_calls (e.g. search_catalog "computer science", department_trends)
+            API->>DB: run each read-only tool (aggregates only; errors go back to the model as data)
+        else the model answers
+            AO-->>API: answer text
+        end
+    end
+    API->>DB: ai.interactions (question, answer, tools, tokens, latency, request ID)
+    API-->>UI: answer + model + the tools used
+    UI-->>User: the answer, and "Data used", each tool linked to its page
+```
+
+Summaries skip the tools: the API computes the facts in SQL, sends them in one request (no tool definitions), and stores the text on the forecast run or load batch, so the page shows it again without calling the model.
+
 ## A signed-in request
 
 ```mermaid
@@ -306,10 +413,11 @@ sequenceDiagram
   - outbox backlog and oldest waiting delivery
   - SIS delivery attempts by result
   - LMS sync: time since the last successful fetch, failures in a row, events stored and rejected
+  - landing zone: uploads in the last 24 h by outcome, the oldest one waiting; assistant requests by outcome and tokens in the last 24 h
   - forecast backtest WAPE
   - active sessions, failed sign-ins, locked accounts
 - **Health:** `/health` (liveness) and `/ready` (database reachable and data loaded). Compose health checks gate start-up.
-- **Ops page:** the same snapshot as the metrics, for people.
+- **Operations page:** the same snapshot as the metrics, for people.
 - **Prometheus and Grafana** (opt-in Compose profile `monitoring`, published on localhost only):
   - Prometheus scrapes the API every 15 s and evaluates the alert rules in `ops/prometheus/alerts.yml`.
-  - Grafana starts with the data source and the *Enrollment Insights · Operations* dashboard already set up: headline status, API traffic and latency by route, error ratio, firing alerts, outbox backlog and attempt outcomes, data-quality findings, sign-in activity, LMS sync health.
+  - Grafana starts with the data source and the *Enrollment Insights · Operations* dashboard already set up: headline status, API traffic and latency by route, error ratio, firing alerts, outbox backlog and attempt outcomes, data-quality findings, sign-in activity, LMS sync health, landing zone and assistant.

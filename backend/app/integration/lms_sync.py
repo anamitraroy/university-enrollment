@@ -310,6 +310,14 @@ def _run(conn: Connection, fetch: Fetcher, settings: Settings, force: bool, max_
 
 # ---------------------------------------------------------------- status for the API and metrics
 
+def list_rejects(conn: Connection, limit: int, offset: int = 0) -> list[dict[str, Any]]:
+    rows = conn.execute(text("""
+        SELECT reject_id, external_id, reason, received_at FROM integration.inbound_rejects
+        WHERE source = :s ORDER BY received_at DESC, reject_id DESC LIMIT :n OFFSET :o"""),
+                        {"s": SOURCE, "n": limit, "o": offset}).mappings().all()
+    return [dict(r) for r in rows]
+
+
 def status(conn: Connection, recent_rejects: int = 10) -> dict[str, Any]:
     state = conn.execute(text("""
         SELECT cursor, last_attempt_at, last_success_at, last_error, consecutive_failures, next_attempt_at,

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
+import { DrillLink, TrailPage } from "../components/Trail";
 import type { ForecastRow, ForecastRun, RiskFlag, Term } from "../api/types";
 import { RiskBadge } from "../components/Badges";
+import { GeneratedSummary } from "../components/GeneratedSummary";
 import { PublishPanel } from "../components/PublishPanel";
 import { RangeBar } from "../components/RangeBar";
 import { StatTile } from "../components/StatTile";
@@ -40,7 +41,7 @@ export function ForecastPage() {
   const noForecastYet = latest.isError && latest.error instanceof ApiError && latest.error.status === 404;
 
   return (
-    <>
+    <TrailPage here="Forecast" showCrumbs={false}>
       <header className="entity-head">
         <div className="section-head" style={{ marginBottom: 0 }}>
           <h1>Course demand forecast{latest.data ? ` · ${latest.data.target_term_name}` : ""}</h1>
@@ -59,7 +60,7 @@ export function ForecastPage() {
       {noForecastYet && <EmptyState>No forecast yet. Run one to get started.</EmptyState>}
       {latest.isError && !noForecastYet && <ErrorState error={latest.error} />}
       {latest.isSuccess && <ForecastView run={latest.data} terms={terms.data ?? []} />}
-    </>
+    </TrailPage>
   );
 }
 
@@ -93,6 +94,7 @@ function ForecastView({ run, terms }: { run: ForecastRun; terms: Term[] }) {
           sub={`${fmtInt(counts.under_utilized)} under-utilized of ${fmtInt(run.courses.length)}`} />
       </section>
 
+      <GeneratedSummary target="forecast" id={run.forecast_run_id} title="In plain English" />
       <PublishPanel runId={run.forecast_run_id} termName={run.target_term_name} />
 
       {run.backtest && (
@@ -196,7 +198,7 @@ function ForecastTable({ rows, linkCourses = false }: { rows: ForecastRow[]; lin
           {rows.map((r) => (
             <tr key={r.entity_id}>
               <td>
-                {linkCourses ? <Link to={`/courses/${r.entity_id}`}><strong>{r.code}</strong> {r.name}</Link> : r.name}
+                {linkCourses ? <DrillLink to={`/courses/${r.entity_id}`}><strong>{r.code}</strong> {r.name}</DrillLink> : r.name}
               </td>
               {linkCourses && <td>{r.department_name}</td>}
               <td className="num">{r.sections ?? "–"}</td>

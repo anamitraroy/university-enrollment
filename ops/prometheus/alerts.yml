@@ -121,6 +121,32 @@ groups:
           summary: "{{ $value | humanizePercentage }} of LMS events were rejected in the last 30 minutes (unknown students, sections or values)."
           runbook: docs/RUNBOOK.md#when-an-alert-fires
 
+  - name: landing-zone-and-assistant
+    rules:
+      - alert: IngestionFailed
+        expr: sum(enrollment_ingestions_24h{status=~"failed|invalid"}) > 0
+        for: 0m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} uploaded workbooks failed to load in the last 24 h; see Ops → Data uploads."
+          runbook: docs/RUNBOOK.md#when-an-alert-fires
+
+      - alert: IngestionStuck
+        expr: enrollment_ingest_oldest_waiting_age_seconds > 900
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: A workbook in the landing zone has waited {{ $value | humanizeDuration }} to be loaded.
+          runbook: docs/RUNBOOK.md#when-an-alert-fires
+
+      - alert: AssistantFailing
+        expr: enrollment_assistant_requests_24h{status="failed"} > 5
+        for: 0m
+        labels: {severity: info}
+        annotations:
+          summary: "{{ $value }} assistant requests failed in the last 24 h (the LLM unreachable, erroring or rate-limited)."
+          runbook: docs/RUNBOOK.md#when-an-alert-fires
+
   - name: forecast
     rules:
       - alert: ForecastStale

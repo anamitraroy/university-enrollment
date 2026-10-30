@@ -3,12 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { ProgramTermEnrollment } from "../api/types";
-import { BackToSearch } from "../components/BackToSearch";
+import { DrillLink, TrailPage } from "../components/Trail";
 import { EnrollmentChart, type ChartDatum } from "../components/EnrollmentChart";
 import { StatTile } from "../components/StatTile";
 import { ErrorState, LoadingBlock } from "../components/States";
 import { fmtInt, relativeChange, termStatusLabel } from "../lib/format";
 import { NotFoundPage } from "./NotFoundPage";
+
+const SEARCH = [{ label: "Search", to: "/" }];
 
 export function ProgramPage() {
   const id = Number(useParams().id);
@@ -26,20 +28,22 @@ export function ProgramPage() {
   }, [program.data]);
 
   if (!valid) return <NotFoundPage />;
-  if (program.isError) return <><BackToSearch /><ErrorState error={program.error} /></>;
-  if (program.isPending) return <><BackToSearch /><LoadingBlock label="Loading program" rows={4} /></>;
+  if (program.isError) return <TrailPage here="Program" fallback={SEARCH}><ErrorState error={program.error} /></TrailPage>;
+  if (program.isPending) return <TrailPage here="Program" fallback={SEARCH}><LoadingBlock label="Loading program" rows={4} /></TrailPage>;
 
   const p = program.data;
   const totalStudents = Object.values(p.students_by_status).reduce((a, b) => a + b, 0);
 
   return (
-    <>
-      <BackToSearch />
+    <TrailPage here={p.program_name} fallback={SEARCH}>
       <header className="entity-head">
         <div className="entity-code">{p.program_code}</div>
         <h1>{p.program_name}</h1>
         <div className="chips">
-          <span className="badge">{p.department.department_name}</span>
+          <DrillLink className="badge badge-link" to={`/trends/departments/${p.department.department_id}`}
+            title={`${p.department.department_name}: trends of every course in the department`}>
+            {p.department.department_name}
+          </DrillLink>
           <span className="badge">{p.department.college_name}</span>
           <span className="badge">{p.degree_level}</span>
           <span className="badge">{p.required_credits} credits to graduate</span>
@@ -56,7 +60,7 @@ export function ProgramPage() {
       {history.isError && <ErrorState error={history.error} title="Enrollment history unavailable" />}
       {history.isPending && <div className="section"><LoadingBlock label="Loading enrollment" /></div>}
       {history.isSuccess && <ProgramHistory terms={history.data.terms} />}
-    </>
+    </TrailPage>
   );
 }
 

@@ -31,6 +31,7 @@ The work ran as a pair-programming loop:
 3. **The AI checked what it could in its own sandbox.** The sandbox had no Docker and no package downloads, so it:
    - ran the SQL migrations, the loader, the outbox and the LMS sync against a local PostgreSQL 16, using a small stand-in for the database driver
    - ran the two mock external systems locally and drove the integrations against them
+   - ran the landing-zone ingest against the local PostgreSQL with an in-memory blob store, and the assistant against a small local server standing in for the model server (Ollama, OpenAI-compatible, Azure)
    - ran the unit tests that need no missing library, and some frontend tests with a small stand-in runner
    - type-checked the TypeScript with stand-in declarations for the libraries it couldn't install
 
@@ -47,6 +48,7 @@ Most of the code and SQL in this repository was first written by the AI:
 - the FastAPI service
 - the React app
 - the two mock external systems
+- the Azure landing zone (Blob Storage and Storage Queue), uploads of one data type, and the plain-language assistant (Ollama by default)
 - the Docker and Makefile setup, CI, and the Prometheus and Grafana configuration
 - the tests at every level (unit, database, frontend, browser, load)
 - the documentation
@@ -67,6 +69,7 @@ I take responsibility for all submitted work. I reviewed it, ran it, tested it, 
 
 ## Limits I watched for
 
-- **The AI could not run Docker, FastAPI, the frontend build, Playwright or k6 in its sandbox.** Their behavior was confirmed by me running the stack and the test suites locally; each such first run is recorded in [`CHANGES_AFTER_REVIEW.md`](docs/ai/CHANGES_AFTER_REVIEW.md), section A, when it needed a fix.
+- **The AI could not run Docker, FastAPI, the frontend build, Playwright, k6, Azurite, Ollama or Azure services in its sandbox.** Their behavior was confirmed by me running the stack and the test suites locally; each such first run is recorded in [`CHANGES_AFTER_REVIEW.md`](docs/ai/CHANGES_AFTER_REVIEW.md), section A, when it needed a fix.
 - **The AI's own sandbox caused one packaging mistake:** a `.env` file ended up in a delivered zip. I caught it before unzipping; the root cause was fixed and a guard added (see [`CHANGES_AFTER_REVIEW.md`](docs/ai/CHANGES_AFTER_REVIEW.md)).
+- **Generated text in the product.** The assistant's answers and summaries come from an LLM. They are built only from read-only tool results and SQL-computed facts, list their sources, are labeled as generated, and are stored for review.
 - **Analytical claims** (e.g. "fill rate runs at 40–49%") were computed from the data with code, not estimated. They can be reproduced with `make psql` and the queries in [`docs/DECISIONS.md`](docs/DECISIONS.md#3-analytics-and-forecasting) (*Reproducing the figures*).

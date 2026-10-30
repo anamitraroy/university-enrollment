@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -45,13 +45,17 @@ def from_mask(
     message: str,
     detail_cols: tuple[str, ...] = (),
     extra: dict[str, Any] | None = None,
+    row_numbers: bool = False,
 ) -> list[Issue]:
-    """One issue per row of df where mask is true."""
+    """One issue per row of df where mask is true. With row_numbers, df's index is the file's row number
+    and is kept in the details as "row", so a rejected row can be found in the file and in raw.source_row."""
     rows = df.loc[mask.fillna(False).astype(bool)]
     issues = []
-    for _, row in rows.iterrows():
+    for index, row in rows.iterrows():
         entity_id = jsonable(row.get(pk))
         details = {c: jsonable(row.get(c)) for c in detail_cols}
+        if row_numbers:
+            details["row"] = int(cast(int, index))
         if extra:
             details.update(extra)
         issues.append(

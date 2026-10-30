@@ -5,7 +5,7 @@ A single document covering what the application does, how it is built, and how i
 | Document | Detail on |
 |---|---|
 | [README.md](../README.md) | Quick start, commands, a five-minute demo, configuration |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Diagrams: system, start-up order, data flow, ER model, SIS publishing, LMS sync, a signed-in request |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Diagrams: system, start-up order, data flow, ER model, SIS publishing, LMS sync, landing-zone ingestion, a question to the assistant, a signed-in request |
 | [DECISIONS.md](DECISIONS.md) | Every design decision with its reason and trade-off |
 | [RUNBOOK.md](RUNBOOK.md) | Health checks, tracing a request, what to do when each alert fires, common problems |
 | [AI_USAGE.md](../AI_USAGE.md) and [ai/](ai/) | How AI assistance was used, the prompts, and what changed after review |
@@ -23,14 +23,14 @@ Contents:
 10. [Monitoring and logging strategy](#10-monitoring-and-logging-strategy)
 11. [Testing approach](#11-testing-approach)
 12. [Security considerations](#12-security-considerations)
-13. [Scalability strategy](#13-scalability-strategy)
+13. [Scalability strategy](#13-scalability-strategy), including [production-scale data sync](#production-scale-data-sync)
 14. [Known limitations](#14-known-limitations)
 
 ---
 
 ## 1. What the application does
 
-The assignment's flow, end to end: **search → current and historical enrollment → drill-down → trends → forecast → results in a usable application**, plus publishing the results to one external system and receiving data from another.
+The assignment's flow, end to end: **search → current and historical enrollment → drill-down → trends → forecast → results in a usable application**, plus publishing the results to one external system and receiving data from another. Two optional services extend it: **Azure Blob Storage as a landing zone** for new data, and a **LLM** (by default a local open-weights model served by **Ollama**) for plain-language questions and summaries.
 
 ### Features by page
 
@@ -42,12 +42,14 @@ The assignment's flow, end to end: **search → current and historical enrollmen
 | **Section drill-down** | Seats, fill and drop rates; grade distribution; which programs the students come from; student activity (logins, content views, submissions, quizzes, attendance), including new activity synced from the LMS; this section's data-quality findings; and the roster. |
 | **Roster** | Admins see names, emails and student numbers (each view is recorded in the security log). Analysts see them masked (`T. K.`, `t•••@student.example.edu`, `STU-1•••01`). |
 | **Program** | Students by status, and the enrollments its students took per term. |
-| **Trends** | Institution-wide enrollment per term and per department, each compared with the same season a year earlier. |
-| **Forecast** | Next-term demand per course and department with an 80% range, a capacity flag (over capacity, under-utilized, on track) and recommended sections. *How the model was chosen* shows the backtest of all five candidate models. **Run new forecast** recomputes it; admins can **Publish to SIS**. |
-| **Integrations** | SIS: every delivery, its status, the SIS reference and a full attempt log; admins can retry a failed delivery. LMS: the sync's health (last fetch, cursor, events stored and rejected, failures in a row), the latest rejected events with reasons, and **Sync now** for admins. |
-| **Ops** | Last data load, data-quality rules with example rows for each, SIS backlog and attempt outcomes, LMS sync status, forecast accuracy, sign-in activity. |
+| **Trends** | Institution-wide enrollment per term and per department, each compared with the same season a year earlier and with that season's average over the two previous years. **Department drill-down** (`/trends/departments/:id`): the department's totals and chart, then every course's demand per term with both comparisons, fill rate and sections, sortable, linked to the course page; years a course didn't run are left out of its comparisons. |
+| **Forecast** | Next-term demand per course and department with an 80% range, a capacity flag (over capacity, under-utilized, on track) and recommended sections. *How the model was chosen* shows the backtest of all five candidate models. **Run new forecast** recomputes it; admins can **Publish to SIS**. *In plain English*: a generated briefing of the run, built from figures computed in SQL. |
+| **Integrations** | SIS: every delivery, its status, the SIS reference and a full attempt log; admins can retry a failed delivery. LMS: the sync's health (last fetch, cursor, events stored and rejected, failures in a row), the latest rejected events with reasons, and **Sync now** for admins. Long lists (deliveries, attempts, rejected events) show 20 at first, with **Load more**, **Load all** and **Show fewer**; they keep updating live however far they are expanded. |
+| **Ask** | Type a question in plain English ("Which courses are likely to be over capacity next term?"). The answer is written by an LLM from the enrollment database behind the pages: the latest loaded data (the workbook and any uploads since) and the latest forecast run, read through nine read-only lookups (catalog search; course, section and program overviews; a course's sections; institution and department trends per term; the latest forecast; data-quality findings) that use the same queries as the pages. The page lists them under *What it can look up*. The model never sees student names, emails or rosters, and by default it is an open-weights model running on the server with Ollama, so no data leaves it. Each answer lists the data it looked up, each linked to the page that shows it. Recent questions are kept. Until the model is running (`make ai`), the page says so and how to start it. |
+| **Operations** | Last data load, with a plain-English summary of it; *Recent loads* with each load's status (Completed, Failed, Running), and a drill-down (▸) into any load: rows read, accepted, rejected, inserted and updated per table, its findings per rule, and every rejected row with its row number in the file, the rule and reason, and its values in the file (with a download of the rejected rows, or of all findings, as .xlsx); data-quality rules with a short explanation of rejected, corrected and flagged, an expander (▸) on each rule for example rows, and **Download .xlsx** with every record the rule found (what the rule saw at load, then the record as stored now; student details masked for analysts, admins' exports audited); SIS backlog and attempt outcomes, LMS sync status, forecast accuracy, sign-in activity. **Data uploads**: admins upload a full workbook, or one data type (enrollments, students, sections, …) as CSV or XLSX, with the expected columns shown for the chosen type; everyone sees each upload's progress (waiting, loading, loaded, already loaded, not a valid workbook, failed), the load batch and forecast it produced, and why it failed. *Recent loads* shows what each version loaded (the full workbook, or only one data type). |
 | **Users** (admin) | Create users with temporary passwords, change roles, deactivate, reset passwords (which also unlocks the account), and the security log. |
 | **Account** | Change your own password (ends your other sessions). Create, list and revoke **API keys** for scripts, notebooks and BI tools; admins can also see and revoke everyone's. |
+| **Navigation** | Links in pages are colored and underlined on hover; links that go one level deeper (a course, section, program or department) end in a chevron (›), and a department badge leads to that department's trends. Drill-down pages show a breadcrumb of the way the user came, each step a link back: *Trends › Computer Science › CS 110 Algorithms › Section CS 110-01*, or *Search › … ›* when coming from a search (with the search kept). Opened directly, a page shows its usual way (*Search › course › section*). |
 | **REST API** | Everything above is available to scripts at `/api/v1` with an API key (`Authorization: Bearer …`), documented at `/api/docs`. See [README › Using the API from scripts](../README.md#using-the-api-from-scripts). |
 
 ### Roles
@@ -56,6 +58,8 @@ The assignment's flow, end to end: **search → current and historical enrollmen
 |---|---|---|
 | Search, course, section, program, trends, forecast, integrations, ops | ✓ | ✓ |
 | Run a new forecast | ✓ | ✓ |
+| Ask questions; generate forecast and load summaries | ✓ | ✓ |
+| Upload a workbook or one data type to the landing zone | | ✓ |
 | Student details on the roster | masked | full (audited) |
 | Publish to the SIS, retry deliveries, Sync now (LMS) | | ✓ |
 | Manage users, read the security log | | ✓ |
@@ -79,8 +83,13 @@ flowchart LR
         F[Forecast]
         W[Worker<br/>SIS delivery]
         LS[LMS sync]
+        I[Ingest]
     end
     X[/Excel workbook/] --> E
+    API -- upload + BlobCreated event --> AZ[(Azure Blob Storage<br/>+ Storage Queue<br/>Azurite locally)]
+    AZ -- events · scan --> I
+    I <--> PG
+    API -- chat completions + tools --> AO[LLM<br/>Ollama locally, or a hosted API]
     API <--> PG[(PostgreSQL 16)]
     M --> PG
     E --> PG
@@ -97,7 +106,8 @@ flowchart LR
 - **PostgreSQL is the contract between components.** The ETL writes, the API reads, the worker and the LMS sync coordinate through tables (outbox, sync state). Nothing calls another component directly except the API serving the browser and the background services calling the external systems.
 - **User requests never wait on an external system.** Publishing writes an outbox row and returns; a worker delivers it. LMS data arrives in the background.
 - **Reproducible from one command.** `make up` builds and starts everything in a health-gated order: database → migrations and first admin → ETL → first forecast → API → worker, mock SIS, mock LMS and its sync → web.
-- **One codebase, one image** for every backend process (migrate, ETL, forecast, API, worker, LMS sync), so they always run the same code version.
+- **One codebase, one image** for every backend process (migrate, ETL, forecast, API, worker, LMS sync, ingest), so they always run the same code version.
+- **Cloud services are optional and swappable.** The landing zone runs on Azurite (the official Azure Storage emulator) unless a real storage account is configured; the assistant uses a local model served by Ollama (started with `make ai`), and can point at a hosted API instead (OpenAI-compatible, or Azure OpenAI). Everything else works without either.
 
 Full diagrams (start-up order, data layers, ER model, sequence diagrams for publishing, the LMS sync and a signed-in request): [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -108,13 +118,15 @@ Full diagrams (start-up order, data layers, ER model, sequence diagrams for publ
 | Area | Choice | Why |
 |---|---|---|
 | Database | **PostgreSQL 16** with `pg_trgm` | One engine for storage, typo-tolerant search, materialized views, JSONB, and `SKIP LOCKED` queues. Transactions span data and the outbox. |
-| Migrations | **Alembic**, hand-written SQL (6 migrations, each tested up, down and up) | Versioned, reviewable schema owned by migrations |
+| Migrations | **Alembic**, hand-written SQL (8 migrations, each tested up, down and up) | Versioned, reviewable schema owned by migrations |
 | Data processing | **Python 3.12, pandas, openpyxl**; `COPY` via **psycopg 3** | One language for data and services; fast bulk loads |
 | API | **FastAPI** with **SQLAlchemy Core** (plain SQL), **Pydantic** models | Typed request and response models and OpenAPI for free; SQL keeps reporting queries readable |
 | Forecasting | **pandas / NumPy**, own backtest engine | The data didn't justify heavier libraries; five transparent models and a backtest |
 | Frontend | **React 18, TypeScript, Vite, TanStack Query, Recharts, React Router** | Typed client, caching and polling built in |
 | Web server | **nginx** (unprivileged image) | Serves the app and proxies the API on the same origin: no CORS, SameSite=Strict cookies, request IDs, CSP, sign-in rate limit |
 | External systems | Two **standard-library Python** mock services, SQLite storage each | A real network boundary with injectable failures, no extra dependencies |
+| Object storage and events | **Azure Blob Storage** and **Azure Storage Queues** (`azure-storage-blob`, `azure-storage-queue`, `azure-identity`); **Azurite** locally | A durable landing zone with Event Grid-style notifications; the same code on the emulator and in Azure |
+| LLM (large language model) | **Ollama** serving an open-weights model (default `qwen2.5:7b`), through the OpenAI-compatible chat-completions API with tool calling, over REST (standard library); the same client talks to any OpenAI-compatible API or to Azure OpenAI | Plain-language answers grounded in the app's data, with no data leaving the server and nothing to pay for; one request format covers local and hosted models, so changing provider is a setting |
 | Logging | **structlog** (JSON) | Structured lines with the request ID on every one |
 | Metrics and alerts | **prometheus-client**, **Prometheus**, **Grafana** | Standard; dashboard and rules kept as code |
 | Containers | **Docker Compose** and a **Makefile** | The whole system from one command |
@@ -130,11 +142,12 @@ Full diagrams (start-up order, data layers, ER model, sequence diagrams for publ
 | Schema | Holds | Role |
 |---|---|---|
 | `raw` | Every source row of every load, as JSONB, per batch | Lineage: the original of anything corrected is always kept |
-| `etl` | `load_batch` (one row per load, with stats and errors), `dq_issue` (every finding) | Audit trail of loads and data quality |
+| `etl` | `load_batch` (one row per load, with its scope, stats, errors and its summary), `dq_issue` (every finding), `ingestions` (every workbook in the landing zone and what happened to it) | Audit trail of loads, data quality and uploads |
 | `core` | departments, programs, terms, students, instructors, courses, sections, enrollments, student activity | The trusted entities, with primary keys, foreign keys, unique and check constraints, so the database itself refuses bad data |
 | `analytics` | Materialized views (section, course × term, department × term, program × term), forecast runs and results | Metric definitions in one place, pre-computed |
 | `integration` | `outbox`, `events` (every attempt, dataset and app), `sync_state` (LMS cursor and health), `inbound_rejects` | Both integrations' state and history |
 | `auth` | `users`, `sessions`, `api_keys`, `audit_log` | Accounts, server-side sessions, API keys (hashed), security log |
+| `ai` | `interactions`: every question, answer and summary, with the tools used, tokens, latency and status | Traceability and the per-user budget for the assistant |
 
 ### Notable design points
 
@@ -143,6 +156,8 @@ Full diagrams (start-up order, data layers, ER model, sequence diagrams for publ
 - **Search:** trigram indexes on course and program names and codes.
 - **Two sources in one table, kept apart.** `student_activity` and `integration.events` hold both workbook rows and rows created by the running system, tagged by `source`. LMS activity has its own id range (from 1,000,000,000, enforced by check constraints) and a unique `(source, external_id)`, so reloading the workbook can never overwrite synced rows.
 - **Outbox** rows carry a unique idempotency key, a lease (`locked_until`) and attempt counts; every attempt is a row in `integration.events` in the dataset's `Integration_Events` shape.
+- **Ingestions** record the data type and are unique on `(blob_name, etag)`, so an event delivered twice, or an event and the scan finding the same file, load it once. A file identical (SHA-256 and data type) to the latest successful load is marked *duplicate*; one identical to an older load is loaded again, which restores that version.
+- **Summaries are stored with what they describe** (`forecast_run.summary`, `load_batch.summary`), so a page shows them without calling the model again.
 - **Sessions and API keys** store only the SHA-256 of the token; API keys keep a public prefix for identification, a scope and a mandatory expiry. Audit rows record who, when, IP and request ID.
 
 The full ER diagram is in [ARCHITECTURE.md](ARCHITECTURE.md#data-model).
@@ -157,12 +172,15 @@ backend/                 one Python package, one image, several commands
   app/etl/               spec → extract → validate → transform → quality rules → load; CLI
   app/forecast/          candidate models, backtest engine, persistence, CLI
   app/integration/       retry policy; SIS client, outbox and worker; LMS client and sync
+  app/ingest/            landing-zone store (Azure SDK, or in memory for tests), events, ingest service
+  app/assistant/         LLM client (Ollama, OpenAI-compatible, Azure), read-only tools, question answering, summaries
   app/auth/              password hashing and policy, users and sessions, API keys, bootstrap, recovery CLI
   app/api/               routes, auth endpoints and guards, Pydantic schemas, repository (SQL),
                          middleware (request IDs, access log), error handlers, masking,
                          TypeScript generator
-  app/ops.py · metrics.py  operational snapshot shared by the Ops page and /metrics
+  app/ops.py · metrics.py  operational snapshot shared by the Operations page and /metrics
   migrations/            0001 schema · 0002 views · 0003 outbox · 0004 auth · 0005 LMS sync · 0006 API keys
+                         · 0007 landing zone and assistant · 0008 typed uploads
   tests/unit, tests/integration
 web/                     React app: api/ (client, generated types), auth/, components/, pages/, lib/; nginx.conf
 mock-sis/  mock-lms/     the two external systems
@@ -192,22 +210,40 @@ workbook ─► extract (sheet and column checks) ─► validate per table spec
 |---|---|
 | **Declarative spec** (`app/etl/spec.py`) | One description per sheet: columns, types, required, allowed values, ranges, primary, unique and foreign keys. It drives extraction, validation and loading, so rules and loader can't drift apart. |
 | **Hard validation** | Rows that can't be stored safely are **rejected**: wrong type, missing required value, value not allowed, out of range, duplicate key (every copy rejected, since there is no safe winner), unknown parent. Rejected parents **cascade** to their children. |
-| **Business rules (17)** | Rows that are real but odd are **kept and flagged**, or **corrected** only when the right value is unambiguous (2 rules). Examples: section over capacity, enrolled after term end, grade doesn't match the score, completed enrollment in an open term, inactive course scheduled, activity outside its term. Every finding is stored with the row's id and details, and shown on the Ops page with example rows. |
+| **Business rules (17)** | Rows that are real but odd are **kept and flagged**, or **corrected** only when the right value is unambiguous (2 rules). Examples: section over capacity, enrolled after term end, grade doesn't match the score, completed enrollment in an open term, inactive course scheduled, activity outside its term. Every finding is stored with the row's id and details, and shown on the Operations page with example rows. Rules flag only what is actually inconsistent: two *seats* in one course in one term are a duplicate, but a waitlisted or dropped attempt next to a seat (waitlisted in one section, then enrolled in another) is not; cancelled sections are left out of capacity, section-code and inactive-course checks; activity within 14 days of its term is not "outside" it. Rejected rows keep their file row number, so the load's drill-down can show them as they were in the file. |
 | **Load** | `COPY` into temporary tables, then upsert only rows that changed, in **one transaction under an advisory lock**, with the analytics views refreshed inside it. |
 | **Idempotent** | Loading the same file again inserts and updates no rows in `core` (checked in CI); it is recorded as a new batch with its own raw copy and findings, for the audit trail. A failed load leaves the data unchanged and its batch marked failed (tested). Two loads never run at once: the second waits for the first. |
 | **Reported, not deleted** | Rows missing from a newer file are counted in the load report, not deleted, since children may reference them. |
 | **Dry run** | `make etl-dry` validates a workbook and reports findings without touching the database. |
+| **Landing zone** | A workbook or a file of one data type uploaded on the Operations page (or dropped into the container's `incoming/` folder by any other tool) goes through the same pipeline: see [§8](#landing-zone-new-data-through-azure-blob-storage) and below. |
+
+### Loading one data type, and versioning
+
+A full workbook is a snapshot: every table is validated against the file itself. A file of **one data type** is a set of changes to one table, so it is checked against what is already stored:
+
+| Step | What happens |
+|---|---|
+| **One transaction, under the ETL lock** | The stored tables are read *inside* the load's transaction, after taking the advisory lock, so nothing can change between the check and the write |
+| **Parents from the database** | An enrollment's student and section must exist (stored, or earlier in the same file); otherwise the row is rejected (`FK_ORPHAN`) |
+| **Unique values against stored rows** | A new student whose email or student number another stored student already has is rejected, rather than failing the whole load on the database constraint; an id that belongs to a row the running system created (an app integration event) is refused |
+| **Upsert by id** | Rows are inserted or updated by their id; nothing else is touched or deleted, and the load report doesn't count "missing" rows (the file is not the whole table) |
+| **Rules over the data as it will be** | The quality rules run on the stored data combined with the new rows, so the batch's findings describe the whole dataset after the load, as a full load's do (the Operations page and section pages read the latest batch). Rejections of tables this load didn't touch are carried over from the previous batch, marked with the batch they came from. |
+| **Corrections propagate** | If a rule corrects stored rows because of the upload (a section moved to another term: its enrollments take that term), those rows are written too, not only reported |
+| **Terms renumber safely** | A new term is placed in chronological order and every term's sequence number is recomputed, in a way that can't collide with the unique constraint |
+| **Lineage** | The batch records its scope (`workbook` or the data type); its raw rows are kept in `raw.source_row` like any load. *Recent loads* shows what each version loaded. |
+
+**Versioning.** Every load is a numbered batch: the file's hash, its scope, its raw rows, the counts it inserted and updated, and its findings. Loads run one at a time (advisory lock) and, from the landing zone, in the order received. The latest successful batch is the current version; uploading an earlier file again re-applies it (rows it contains return to its values). What isn't kept is row-level history: an updated row holds its new values, and its old ones are only in the earlier batch's raw rows. [§13](#production-scale-data-sync) describes what production would add.
 
 **What the findings changed in the analytics:**
 - Letter grades disagree with scores about 78% of the time, so scores are excluded from analytics.
-- About 90% of workbook activity falls outside its term, so engagement is shown as indicative only and kept out of the forecast.
+- About 88% of workbook activity is more than 14 days outside its term (course sites open a little early and close after grading, so activity within 14 days isn't flagged); engagement is shown as indicative only and kept out of the forecast.
 - Completed enrollments in open terms still count as seats, so open terms compare like-for-like with closed ones.
 
 ---
 
 ## 7. Analytical and forecasting approach
 
-**Trends** come from the views: per term, per course × term, per department × term, per program × term, each compared with the same season a year earlier.
+**Trends** come from the views: per term, per course × term, per department × term, per program × term. Each term is compared with the **same season** (Spring runs busier than Fall), two ways: with the same term a year earlier, and with that season's **average over the two previous years**, which evens out one unusual year. The two-year comparison needs two earlier years of the season; for a course, a year it didn't run has no demand to compare with and is left out of the average (and out of the year-on-year change). The department drill-down shows the same for every course in the department, and its course figures add up to the department's.
 
 **Forecast: measure the data first, then let a backtest choose the model.**
 
@@ -236,11 +272,24 @@ workbook ─► extract (sheet and column checks) ─► validate per table spec
 
 Each run is stored with its parameters and full backtest, so any past forecast can be explained.
 
+**Plain-language layer (a local LLM by default).** The model never computes a figure:
+- **Questions** are answered by tool calling. The model can call 9 read-only functions (catalog search, course, course sections, section, program, term trends, department trends, latest forecast, data quality), each a wrapper around the same repository queries the pages use. It sees only what those return: aggregated figures, no student or instructor data. The system prompt tells it to use only tool figures, say when the data doesn't cover a question, and treat tool output as data rather than instructions. At most 6 rounds of tool calls per question; answers are about 150 words.
+- **The workflow of one question:**
+  1. The Ask page checks `/features`: the LLM is configured and, for Ollama, running with the model downloaded. If not, it says why and how to start it.
+  2. The question is posted to `/api/v1/assistant/ask` (signed-in user, or a write-scope API key). The API checks the user's hourly budget (30).
+  3. The API sends the LLM the system prompt (rules and metric definitions), the question and the 9 tool definitions.
+  4. The LLM either answers, or asks for tools, e.g. `search_catalog("computer science")` to find the department, then `department_trends("Computer Science")`.
+  5. The API runs each requested tool, a read-only query returning aggregates, and sends the results back. A bad call (unknown id, missing argument) goes back as an error the model can recover from.
+  6. Steps 4 and 5 repeat for at most 6 rounds and 300 s. Then the model writes its answer from the tool results, in about 150 words.
+  7. The API stores the question, answer, tools used, tokens, latency and request ID in `ai.interactions`, and returns the answer with the list of tools used.
+  8. The page shows the answer and *Data used*, each tool linked to the page with the same figures, so every number can be checked.
+- **Summaries** of a forecast run or a data load are written from a fixed set of facts computed in SQL (totals, courses over capacity with their ranges, backtest error against the baseline, rows rejected, findings per rule). The model only puts them into sentences, so every number in a summary can be traced, and the facts are what the tests check.
+
 ---
 
 ## 8. Integration design
 
-Two external systems, in opposite directions, both separate services with their own storage, tokens and injectable failures.
+Two external systems, in opposite directions, both separate services with their own storage, tokens and injectable failures; and two Azure services, for incoming files and for language.
 
 ### Outbound: publishing forecasts to the SIS
 
@@ -267,6 +316,45 @@ The SIS end is played by the mock SIS: see [The mock external systems](#the-mock
 | **Own service** (`lms-sync`) | A slow LMS can't delay SIS deliveries |
 
 The LMS end is played by the mock LMS, described next.
+
+### Landing zone: new data through Azure Blob Storage
+
+```
+upload (Operations page, admin; or any tool that writes a blob)
+   ─► incoming/<time>-<id>-<name>.xlsx            a full workbook
+      incoming/<type>/<time>-<id>-<name>.csv|.xlsx one data type, e.g. incoming/enrollment/…
+   ─► BlobCreated event on a Storage Queue
+   ─► ingest service: wait for older files · claim · download · hash · validate and load · forecast · summaries
+   ─► blob moved to processed/ or failed/ · ingestion row finished · event deleted
+```
+
+| Mechanism | Purpose |
+|---|---|
+| **Two kinds of upload** | A **full workbook** (.xlsx, all ten sheets): a complete snapshot, as at start-up. Or **one data type** (.csv, or an .xlsx with that sheet): departments, programs, terms, students, instructors, courses, course sections, enrollments, student activity or integration events. The upload page has a picker and shows the sheets or columns each needs; files written by other tools say their type with their folder (`incoming/enrollments/…`). |
+| **Forgiving names, precise errors** | Sheet and column names ignore case, spaces, underscores and hyphens (`course sections` = `Course_Sections`); extra sheets and columns are ignored. What's still missing is named with the closest match found (`missing sheets: Enrollments (closest found: 'Enrolments')`). CSVs may be UTF-8 or Windows-1252, comma- or semicolon-separated; dates are parsed value by value. |
+| **Blob container `landing`** with `incoming/`, `processed/`, `failed/` | A durable copy of every file received, separate from the database; what happened to it is visible from the folder it ends up in |
+| **Event Grid *BlobCreated* events on a Storage Queue** | In Azure, an Event Grid subscription on the storage account delivers them, so files written by any tool (AzCopy, Data Factory, a partner's SFTP) are picked up. Locally there is no Event Grid, so the upload API sends the same message itself (`INGEST_SEND_EVENTS`). The message has Event Grid's schema and Base64 encoding; CloudEvents is accepted too. |
+| **Exactly one load per file version** | `etl.ingestions` is unique on `(blob_name, etag)`; a row is claimed (`queued` → `loading`) before work starts, and a claim older than 30 minutes is taken over |
+| **Loaded in the order received** | A file waits while an older one is still waiting or loading (the claim checks), so when two uploads change the same rows, the later one always wins, whichever replica or event gets there first. A waiting event is offered again after 15 s. A waiting file whose blob was deleted is failed by the scan, so it can't hold the others back. |
+| **Duplicates, without breaking versions** | A file identical to the **latest** load (same hash, same data type) is marked *duplicate*: loading it would change nothing. A file identical to an **older** load is loaded again, because that is how an earlier version is restored. |
+| **At-least-once events, handled** | An event is deleted only after its file is finished. If a load fails (database or storage unavailable), the file goes back to waiting and is retried on the next delivery or scan; after 5 attempts it is marked failed with the reason. |
+| **Reconciliation scan** every 5 minutes | Finds files in `incoming/` with no ingestion row, still waiting, or left loading by a worker that died, oldest first |
+| **The same pipeline as `make etl`** | Validation, quality rules, the transactional load and the advisory lock are shared; see [§6](#loading-one-data-type-and-versioning) for one data type. An unusable file is *invalid* and moved to `failed/`; the database is unchanged. |
+| **Afterwards** | A new forecast runs when any row changed (`INGEST_RUN_FORECAST`), and plain-English summaries of the load and the forecast are generated if the assistant is configured |
+| **Upload checks** | Admin only; the data type's formats (.xlsx: zip signature; .csv: text); not empty; 25 MB limit (nginx allows uploads up to 30 MB, so the API's own error is what the user sees); a server-generated blob name (time, random id, sanitized original name), never overwriting; audited with the data type |
+| **Credentials** | A connection string, or account URLs with `DefaultAzureCredential` (managed identity in Azure, no secret in `.env`) |
+
+### Plain-language assistant: a local LLM (Ollama)
+
+| Mechanism | Purpose |
+|---|---|
+| **Chat completions with tool calling**, REST, OpenAI-compatible format | The model decides which of the 9 read-only tools to call; the app runs them and sends the results back. `LLM_PROVIDER` picks the server: `ollama` (default: `http://ollama:11434`, model `LLM_MODEL`, temperature 0.2), `openai` (any OpenAI-compatible API, `Authorization: Bearer`), or `azure` (Azure OpenAI, `api-key` header, no sampling parameters). |
+| **Ollama in Compose** (opt-in `ai` profile) | `make ai` starts `ollama/ollama` and downloads the model once into a volume (about 5 GB for `qwen2.5:7b`; `qwen2.5:3b` for low-memory machines; `make ai GPU=1` uses an NVIDIA GPU). The context is raised to 16,384 tokens so tool definitions and results fit, and the model stays loaded for 30 minutes. Bound to localhost. |
+| **No personal data leaves the app** | Tools return aggregates only (no roster, names, emails, student numbers or instructors), whoever asks; the question itself is the only free text sent |
+| **Errors are data** | An unknown tool, a missing argument or an id that doesn't exist goes back to the model as an error message, so it can recover or say so |
+| **Bounded** | 6 tool rounds and 300 s per question (`ASSISTANT_TIME_BUDGET_S`; no call waits past it, and nginx allows these routes 330 s instead of its usual 30 s), results trimmed to 12,000 characters, at most 180 s per call (60 s for Azure) with one retry on 429 or 5xx, 30 requests per user per hour. `make ai` loads the model into memory so the first question doesn't wait for it. |
+| **Recorded** | `ai.interactions` keeps every question, answer, tool call, token count, latency, status and request ID |
+| **Says when it isn't ready** | `/features` checks that Ollama answers and has the model (cached 30 s); until then the pages say why ("Ollama is not running: start it with `make ai`") and the ingest service skips summaries. With `LLM_PROVIDER` empty the API returns `503 assistant_not_configured`. |
 
 ### The mock external systems
 
@@ -321,8 +409,8 @@ The LMS end is played by the mock LMS, described next.
 - Start-up is ordered and health-gated: each one-shot step (migrate, ETL, forecast) must succeed before the next starts, and long-running services wait for health checks.
 - **Configuration** comes only from `.env` (git-ignored, documented in `.env.example`); nothing secret is committed.
 - **Containers run as non-root**; Prometheus and Grafana bind to 127.0.0.1 only; `/metrics` is not exposed through nginx.
-- **Opt-in profiles:** `monitoring` (Prometheus, Grafana), `e2e` (Playwright), `load` (k6), so the core stack stays light.
-- **Data lives in named volumes** (database, SIS, LMS, Prometheus, Grafana); `make reset` wipes them and starts fresh.
+- **Opt-in profiles:** `monitoring` (Prometheus, Grafana), `ai` (Ollama and its model download, `make ai`), `e2e` (Playwright), `load` (k6), so the core stack stays light.
+- **Data lives in named volumes** (database, SIS, LMS, Azurite, the Ollama models, Prometheus, Grafana); `make reset` wipes them and starts fresh.
 - **Recovery and routine tasks** have commands: `make etl`, `make forecast`, `make reset-password EMAIL=…`, `make psql`, backups with `pg_dump` (see [RUNBOOK.md](RUNBOOK.md#routine-operations)).
 
 **Production path:** the same images on a container platform (Kubernetes or a managed equivalent), with:
@@ -331,7 +419,8 @@ The LMS end is played by the mock LMS, described next.
 - secrets from a secrets manager
 - the ETL, forecast and migrations as scheduled or one-off jobs
 - several stateless API replicas (sessions are in the database)
-- workers and the LMS sync scaled independently
+- workers, the LMS sync and the ingest service scaled independently
+- Azure: an Azure Storage account with an Event Grid subscription (`Microsoft.Storage.BlobCreated`, subject filter `/blobServices/default/containers/landing/blobs/incoming/`) delivering to the `landing-events` queue, `INGEST_SEND_EVENTS=false`, and a managed identity with *Storage Blob Data Contributor* and *Storage Queue Data Message Processor*; for the assistant, Ollama on a GPU host (or a hosted API through `LLM_PROVIDER`)
 
 ---
 
@@ -340,23 +429,23 @@ The LMS end is played by the mock LMS, described next.
 | Signal | Implementation |
 |---|---|
 | **Logs** | Structured JSON on stdout from every service. nginx assigns an `X-Request-ID` (or keeps a well-formed one); the API logs it on every line, returns it in error bodies and headers, stores it with publications, and the worker sends it on to the SIS. One ID found in the UI ("Reference: …") or the attempt log can be traced across all services with one `grep`. |
-| **Metrics** (`/metrics`) | Request count and latency per route and status; ETL freshness and failures; data-quality findings per rule; SIS outbox backlog, oldest waiting delivery and attempt outcomes; LMS sync freshness, failures in a row, events stored and rejected; forecast backtest WAPE; sessions, failed sign-ins, locked accounts. Database-derived numbers come from the same snapshot the Ops page shows. |
+| **Metrics** (`/metrics`) | Request count and latency per route and status; ETL freshness and failures; data-quality findings per rule; SIS outbox backlog, oldest waiting delivery and attempt outcomes; LMS sync freshness, failures in a row, events stored and rejected; landing-zone uploads by outcome and the oldest one waiting; assistant requests and tokens; forecast backtest WAPE; sessions, failed sign-ins, locked accounts. Database-derived numbers come from the same snapshot the Operations page shows. |
 | **Health** | `/health` (liveness) and `/ready` (database reachable and data loaded); Compose health checks gate start-up |
-| **Alerts** (Prometheus, 18 rules) | Availability (API down, database unreachable, 5xx ratio > 5%, p95 > 1 s); data pipeline (last load failed, stale > 24 h, never succeeded, rows rejected); integration (SIS backlog > 15 min, failed deliveries, elevated retries, LMS sync stale > 10 min, LMS failing 5 times in a row, LMS rejects > 10%); forecast (stale > 7 days, WAPE > 30%); security (failed sign-in spike, accounts locked) |
-| **Dashboard** (Grafana, provisioned, 24 panels) | Headline status, API rate, latency and error ratio by route, firing alerts, SIS outbox and attempt outcomes, data-quality findings, sign-in activity and API keys, LMS sync |
-| **For people** | The Ops page and the Integrations page show the same state without Prometheus |
+| **Alerts** (Prometheus, 21 rules) | Availability (API down, database unreachable, 5xx ratio > 5%, p95 > 1 s); data pipeline (last load failed, stale > 24 h, never succeeded, rows rejected); integration (SIS backlog > 15 min, failed deliveries, elevated retries, LMS sync stale > 10 min, LMS failing 5 times in a row, LMS rejects > 10%); landing zone and assistant (an upload failed, an upload waiting > 15 min, more than 5 failed assistant requests in 24 h); forecast (stale > 7 days, WAPE > 30%); security (failed sign-in spike, accounts locked) |
+| **Dashboard** (Grafana, provisioned, 30 panels) | Headline status, API rate, latency and error ratio by route, firing alerts, SIS outbox and attempt outcomes, data-quality findings, sign-in activity and API keys, LMS sync, landing zone and assistant |
+| **For people** | The Operations page and the Integrations page show the same state without Prometheus |
 
 **Choices:** alerts are on outcomes people care about (stale data, stuck deliveries, errors users see), not on causes like CPU. The dashboard (generated by `ops/grafana/make_dashboard.py`) and the rules are code in the repository. CI and `make lint` check them: `promtool` validates the rules, the dashboard JSON must match its generator, and every metric an alert or panel uses must be one the API exports (`ops/check_metrics.py`). Each alert has a first action in [RUNBOOK.md](RUNBOOK.md#when-an-alert-fires). `for:` durations are short so alerts can be shown live; production would lengthen them and add Alertmanager routing.
 
 ### How Prometheus and Grafana fit in
 
-The API produces the numbers (`/metrics`), **Prometheus** scrapes them every 15 s, stores them as time series and evaluates the alert rules, and **Grafana** queries Prometheus to draw the dashboard. The Ops page shows the current state; these add history and alerting. They run in the opt-in `monitoring` profile (`make monitoring`), bound to localhost.
+The API produces the numbers (`/metrics`), **Prometheus** scrapes them every 15 s, stores them as time series and evaluates the alert rules, and **Grafana** queries Prometheus to draw the dashboard. The Operations page shows the current state; these add history and alerting. They run in the opt-in `monitoring` profile (`make monitoring`), bound to localhost.
 
 | File | Role |
 |---|---|
-| `backend/app/metrics.py` | The exporter: request counters and latency histograms recorded by the middleware, and a collector that turns the database snapshot (`app/ops.py`, the same one the Ops page uses) into gauges and counters at each scrape |
+| `backend/app/metrics.py` | The exporter: request counters and latency histograms recorded by the middleware, and a collector that turns the database snapshot (`app/ops.py`, the same one the Operations page uses) into gauges and counters at each scrape |
 | `ops/prometheus/prometheus.yml` | What to scrape (`api:8000/metrics`) and where the rules are |
-| `ops/prometheus/alerts.yml` | The 18 alert rules |
+| `ops/prometheus/alerts.yml` | The 21 alert rules |
 | `ops/grafana/provisioning/` | Grafana's data source and dashboard folder, set up at start-up |
 | `ops/grafana/make_dashboard.py` → `ops/grafana/dashboards/enrollment.json` | The dashboard: the script is the source, the JSON is what Grafana loads (read-only) |
 | `ops/check_metrics.py` | Fails if an alert or panel uses a metric the API doesn't export |
@@ -379,19 +468,20 @@ The API produces the numbers (`/metrics`), **Prometheus** scrapes them every 15 
 | Level | Tool | Count | What it covers | Run with |
 |---|---|---:|---|---|
 | **Lint and types** | ruff; mypy (strict settings, Pydantic plugin, real library types, blocking); TypeScript strict | — | Style and bug patterns; every function annotated and checked; the frontend compiles; the generated API types match the backend models; the dashboard JSON matches its generator and alerts and panels use only exported metrics | `make lint` |
-| **Backend unit** | pytest, no database | 77 | Every validation check and quality rule; the pipeline on the real workbook (known issue counts); forecast models, backtest selection and the no-leakage guarantee; retry classification and backoff; LMS event mapping and every reject reason; password policy; masking; API error shape, request IDs and sign-in requirement; metrics output; the TypeScript generator; the API-key guards (scope, malformed keys, session-only routes) | `make test` |
-| **Backend database** | pytest against the running Postgres | 45 | Idempotent reload and full rollback; every API area (search, history, drill-down, trends, forecast, ops); outbox and worker with a scripted SIS (retry then success, exhaustion, no retry on 409); LMS sync with a scripted LMS (paging, repeats, rejects, backoff and recovery, nothing kept from a failed page); auth (generic errors, cookie flags, CSRF, lockout, forced password change, logout, roles, masking and audit, user lifecycle); API keys (shown once, read vs write scope, owner's role and masking, no key or user management, a bad key never falls back to the cookie, revocation by owner and admin, deactivation and reset revoke, audit) | `make test-db` |
-| **Frontend unit and component** | Vitest, Testing Library, jsdom | 47 | Formatting helpers; the API client (URLs, CSRF on writes only, error shape and request ID, session-expiry handling, 204); badges and stat tiles; the auth provider, including a regression test for the sign-out bug the e2e test found; the sign-in page; the API keys panel (key shown once, revoke, admin view) | `make web-test` |
+| **Backend unit** | pytest, no database | 125 | Every validation check and quality rule; the pipeline on the real workbook (known issue counts); forecast models, backtest selection and the no-leakage guarantee; retry classification and backoff; LMS event mapping and every reject reason; password policy; masking; API error shape, request IDs and sign-in requirement; metrics output; the TypeScript generator; the API-key guards (scope, malformed keys, session-only routes); landing-zone events (Event Grid and CloudEvents parsing, filtering, redelivery) and safe blob names; the LLM client against a local stand-in server (Ollama, OpenAI-compatible and Azure request shapes, the model check, retries, errors); the assistant's tool loop and its limits; features and "not configured" responses; reading uploads (CSV and XLSX of one type, forgiving names with suggestions, delimiters and encodings) and one data type validated against stored data (parents, unique values, system-owned ids, rules over the combined data, corrections written, terms renumbered) | `make test` |
+| **Backend database** | pytest against the running Postgres | 80 | Idempotent reload and full rollback; every API area (search, history, drill-down, trends, forecast, ops); outbox and worker with a scripted SIS (retry then success, exhaustion, no retry on 409); LMS sync with a scripted LMS (paging, repeats, rejects, backoff and recovery, nothing kept from a failed page); auth (generic errors, cookie flags, CSRF, lockout, forced password change, logout, roles, masking and audit, user lifecycle); API keys (shown once, read vs write scope, owner's role and masking, no key or user management, a bad key never falls back to the cookie, revocation by owner and admin, deactivation and reset revoke, audit); landing zone with an in-memory store and the real workbook (a duplicate recognized, an event delivered twice loads once, an invalid file moved to `failed/`, the scan, retry then give up (from events and from the scan alone), loading in the order received, re-uploading an earlier version, a vanished file not blocking others, a CSV typed by its folder, a real enrollments CSV through the real loader (only that table changes, then restored), the upload API's checks and data types); the data-quality Excel export (every finding with its record, masking for analysts, audit for admins, formulas kept as text); a load's drill-down (counts per table, rejected rows with their file row and values, the rejected-rows export); the department drill-down adding up to the department's totals; integration logs paging without gaps or overlaps; the assistant with a scripted model (answers from tools, no student data sent, tool errors returned to the model, the round limit, summaries built from computed facts, not-configured and rate-limit responses) | `make test-db` |
+| **Frontend unit and component** | Vitest, Testing Library, jsdom | 68 | Formatting helpers; the API client (URLs, CSRF on writes only, error shape and request ID, session-expiry handling, 204); badges and stat tiles; the auth provider, including a regression test for the sign-out bug the e2e test found; the sign-in page; the API keys panel (key shown once, revoke, admin view); upload checks per data type and statuses; same-season comparisons (last year, two-year average, courses not offered); drill-down breadcrumbs (the way the user came, links back, the fallback when opened directly); paged lists (one row more than shown, "load all" in pages the API allows); the expected-columns help; how the assistant's tool calls are labeled and linked | `make web-test` |
 | **End to end** | Playwright (Chromium) against the full stack | 6 | Sign-in required and wrong password refused; fuzzy search, course page, section drill-down with unmasked roster; trends and ops; run a forecast, publish it, wait for SIS delivery and its attempt log; analyst masking, no publish button, no user admin; sign-out ends the session | `make e2e` |
 | **Load** | k6, through nginx | — | The read path a user takes, at 20 virtual users for 1 minute by default; thresholds on error rate (< 1%) and per-endpoint p95 (500 ms for reads, 800 ms for search); a per-endpoint latency table at the end | `make load` |
 
-Counts are test cases, including the API-key tests added after the last full run.
+Counts are test cases, including the typed-upload tests added after the last full run. No test calls Azure: the storage tests use an in-memory store with the same interface, and the assistant tests a scripted model or a local stand-in server.
 
 ### How the levels fit together
 
 - **Unit tests** cover logic exhaustively and fast, without Docker services.
 - **Database tests** cover SQL, constraints and transactions against a real Postgres. They share the database with the running stack, so they create their own users and rows, clean up afterwards, and check shapes rather than which row happens to be newest. The LMS test pauses the real sync service and restores its state.
 - **The browser test** proves the pieces work together through nginx, with real sessions and the real worker and SIS. It uses dedicated accounts whose password is regenerated every run.
+- **Azure code paths** are exercised against Azurite whenever the stack runs (uploads, events, the scan), and against a real account and deployment once configured.
 - **The load test** guards against performance regressions on the read path. It signs in once, because nginx limits sign-ins per client, and is read-only.
 
 ### Running everything
@@ -435,12 +525,15 @@ Every tool runs in Docker, so no local Python, Node or browsers are needed. `mak
 | **Brute force** | Lockout after 5 failures for 15 minutes; nginx limits sign-in to 10 a minute per IP; one generic error; a dummy hash is checked for unknown emails so timing doesn't reveal which accounts exist |
 | **Password policy** | At least 12 characters, a short list of the most common passwords and the email name blocked, no composition rules (NIST SP 800-63B); admin-set passwords are temporary |
 | **Authorization** | Enforced in the API on every request; admin-only actions listed in §1; an admin can't remove their own admin role, and the last admin can't be removed |
-| **Personal data** | Masked for analysts; full roster views by admins are audited |
+| **Personal data** | Masked for analysts; full roster views and data-quality exports with student details by admins are audited; Excel exports write text that starts with `=` as text, never as a formula |
 | **Audit log** | Sign-ins and failures, lockouts, password and user changes, roster views (including through API keys), API keys created and revoked, manual LMS syncs: who, when, IP, request ID |
 | **Browser** | Content-Security-Policy (scripts only from the app's origin, no framing), nosniff, frame denial, referrer policy |
 | **Secrets** | Only in `.env` (git-ignored); external-system tokens compared in constant time; the database password is URL-encoded into the connection string |
+| **Data sent to the LLM** | Only the question and aggregated figures from read-only tools; never names, emails, student numbers, rosters or instructors. With the default local model (Ollama) nothing leaves the server at all; a hosted provider receives only those aggregates. |
+| **Prompt injection** | The model can only call read-only functions with typed arguments; it has no SQL, no writes and no personal data, so a manipulated answer can at worst be wrong text. Tool output is marked as data in the system prompt. Every answer is stored with the tools behind it for review. |
+| **Uploads** | Admin only, audited; extension, zip signature and size checked before storing; blob names generated by the server; the file is parsed by the same validating pipeline as any load |
 | **Injection and input** | Parameterized SQL throughout; `%` and `_` escaped in search patterns; request IDs validated before logging; request bodies size-limited at the mock systems; LMS input validated and quarantined |
-| **Infrastructure** | Non-root containers; monitoring bound to localhost; `/metrics` not exposed publicly |
+| **Infrastructure** | Non-root containers; monitoring and Azurite bound to localhost; `/metrics` not exposed publicly; in Azure, managed identity instead of storage keys |
 
 **Production next steps:** TLS everywhere, SSO through the institution's identity provider (OIDC) with local accounts for break-glass access, MFA for admins, a secrets manager, breached-password checks.
 
@@ -456,7 +549,45 @@ The current design comfortably handles the supplied data (about 16,000 rows) and
 | **Users** (×100) | Several stateless API replicas behind a load balancer (sessions are in the database); read replicas for reporting queries; PgBouncer; cache trend and forecast responses (they change only per load or run); static frontend on a CDN |
 | **SIS volume** | More workers (`SKIP LOCKED` already lets them share the outbox); at very high volume, an outbox relay to Kafka or SQS; a per-target circuit breaker |
 | **LMS volume** | Shard the feed (by course or term) with one cursor per shard; or switch to the LMS's webhooks with this pull kept as the reconciliation path; partition activity by month |
+| **Incoming files** | Several ingest replicas can share the queue (each event is invisible to others while one works on it; the claim guarantees one load per file and the order received); Event Grid scales delivery; large files go straight to blob storage from the client with a SAS URL instead of through the API. Beyond that, see the next section. |
+| **Assistant** | Stateless calls. A local model is bound by the server's CPU or GPU: run Ollama on a GPU machine (`make ai GPU=1`, or a separate host via `LLM_BASE_URL`), several Ollama replicas behind a load balancer, or vLLM for higher throughput; or switch `LLM_PROVIDER` to a hosted API. Summaries are already stored per run and load. |
 | **Forecasting** | Scheduled jobs with a model registry; with richer history, hierarchical or time-series candidates added to the same backtest-selection framework; forecast runs as queued jobs instead of synchronous requests |
+
+---
+
+### Production-scale data sync
+
+The landing zone and the per-type uploads suit this dataset and periodic files from a planning office. A university-wide feed (millions of enrollments, years of activity, changes every minute) needs a different shape. What would be needed, first for the initial load and then for ongoing changes:
+
+**First-time (historical) load**
+
+| Need | How |
+|---|---|
+| **Bulk extract, not the API** | Export each table from the source system (SIS database, vendor bulk export, Canvas Data 2-style snapshots) as **Parquet** files partitioned by term or month, with a **manifest** (files, row counts, checksums). Land them in ADLS Gen2 / Blob Storage with AzCopy or Azure Data Factory. A load starts only when the manifest is complete, so half-written drops are never read. |
+| **Set-based validation in the database** | `COPY` (or a bulk loader) into **staging tables**, then validate in SQL: types by the staging schema, foreign keys as anti-joins, duplicates with `GROUP BY … HAVING`, rules as queries. Rejected rows go to a quarantine table with the rule. The pandas pipeline here reads whole tables into memory, which is right for 16,000 rows and wrong for 50 million. |
+| **Parents first, in parallel within a level** | Departments → programs, terms, courses, instructors → students, sections → enrollments → activity; partitions of one table in parallel. Build secondary indexes and refresh analytics after the bulk insert, not row by row. |
+| **Resumable and idempotent** | One batch row per manifest and per partition, so a failed partition is re-run alone; upsert on keys, as now. |
+| **Reconcile, then hand over to incremental** | Compare row counts and checksums with the manifest. Record the source's **change position at export time** (a CDC log sequence number, or a `changed_since` timestamp) so the incremental sync starts exactly there, with no gap and no overlap. |
+
+**Ongoing incoming data** (in order of preference)
+
+| Option | When | How it fits |
+|---|---|---|
+| **Change data capture from the source database** | The institution can grant read access to the SIS database or its replica | Debezium (or Azure Data Factory / Fabric mirroring, AWS DMS) streams each row change, with its log position, to Event Hubs or Kafka. A consumer applies them in batches. Ordered per key, includes deletes, minutes of latency, no load on the source's API. |
+| **Vendor change feeds** | SaaS SIS or LMS (Ellucian Ethos, Workday, Canvas) | Cursor or `changed_since` APIs, polled like the LMS sync here (cursor stored with the page, idempotent on external id, backoff); webhooks for low latency, with the pull kept as reconciliation |
+| **Scheduled incremental files** | Partners that can only send files | This landing zone, with per-type files as now, but Parquet or CSV per partition plus a manifest, `changed_since` extracts instead of full snapshots, and a schema contract agreed with the sender |
+| **A bulk ingestion API** | Other internal systems pushing data | `POST /imports` returns a job id and a short-lived **SAS URL**; the client uploads straight to storage (no file through the API), then posts the manifest; the job is processed like a landing-zone file and polled for status. Row-level `POST` endpoints only for small volumes, accepting batches, with idempotency keys. |
+
+**What changes in the loader for any of these**
+
+| Need | How |
+|---|---|
+| **Versioning by the source, not by arrival** | Every change carries the source's version (log position, `updated_at` or a sequence). The upsert applies a change only if it is newer than the stored one (`WHERE excluded.source_version > target.source_version`), so out-of-order or replayed messages can't regress a row. Arrival order (what this app uses) is then no longer needed, and partitions can load in parallel. |
+| **History where it matters** | System-versioned history tables (valid-from / valid-to, SCD type 2) for enrollments and sections, so "what was the waitlist on census day?" is answerable; every row keeps the batch or change id that last wrote it. |
+| **Deletes** | Tombstones from CDC, or a periodic full-snapshot reconciliation (anti-join) that soft-deletes rows the source no longer has. This app never deletes: rows missing from a newer file are only reported. |
+| **Throughput** | Partition the large tables by term; batch changes (10,000–100,000 rows) into staging, then one `INSERT … ON CONFLICT` or `MERGE` per batch; one consumer per key range so per-key order holds; incremental refresh of summaries instead of whole materialized views; heavy analytics in a warehouse or lakehouse (Fabric, Synapse, Databricks) with dbt, keeping Postgres for the application. |
+| **Data contracts** | Versioned schemas (JSON Schema or Avro in a schema registry); additive changes only without a new version; validation at the edge, so a renamed column fails the sender's check, not tonight's load. |
+| **Operations** | Freshness and lag per table (CDC position vs now), daily row-count reconciliation against the source, data-quality trends, replay from the immutable landing zone (lifecycle rules move old files to the cool or archive tier), private endpoints and managed identities. |
 
 ---
 
@@ -467,6 +598,11 @@ The current design comfortably handles the supplied data (about 16,000 rows) and
 - **No Alertmanager:** alerts are visible in Prometheus and Grafana but not sent anywhere; Prometheus keeps 15 days.
 - **Generated types cover shapes, not values;** endpoint paths in the frontend client are still written by hand.
 - **Load-test thresholds are regression guards, not capacity figures;** results depend on the machine.
+- **One data type at a time is validated in memory** against the whole stored dataset: fine at this size, not at millions of rows (see [Production-scale data sync](#production-scale-data-sync)). Uploads change and add rows; they never delete.
+- **Landing zone, locally:** there is no Event Grid emulator, so the upload API sends the event itself; a file copied into `incoming/` by another tool is picked up by the scan, within 5 minutes.
+- **Generated text:** answers and summaries come from an LLM. They are grounded in tool results and computed facts, and the data they used is listed, but wording can still be imperfect; the pages label them as generated.
+- **A local model is slower and less capable than a large hosted one:** on a CPU an answer takes from a few seconds to a minute, and a 7B model occasionally picks the wrong tool or misses one (the answer lists the tools it used, so this is visible). A GPU, a larger model (`LLM_MODEL`) or a hosted provider improves both. Requests are bounded per user (30 an hour); token use is exported in `/metrics` and shown on the Grafana dashboard.
+- **Not verified against a running model in the development sandbox:** the client is tested against a local stand-in that speaks the same API; the first real answers come from `make ai`.
 - **Test accounts** (`e2e-admin`, `e2e-analyst`, `load-analyst`) stay in the database with rotated, unstored passwords; deactivate them on shared deployments.
 
 More detail: [DECISIONS.md §9](DECISIONS.md#9-known-limitations).

@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { TermEnrollment } from "../api/types";
-import { BackToSearch } from "../components/BackToSearch";
+import { DrillLink, TrailPage } from "../components/Trail";
 import { RiskBadge } from "../components/Badges";
 import { EnrollmentChart, type ChartDatum } from "../components/EnrollmentChart";
 import { StatTile } from "../components/StatTile";
 import { ErrorState, LoadingBlock } from "../components/States";
 import { fmtInt, fmtPct, relativeChange, termStatusLabel } from "../lib/format";
 import { NotFoundPage } from "./NotFoundPage";
+
+const SEARCH = [{ label: "Search", to: "/" }];
 
 export function CoursePage() {
   const id = Number(useParams().id);
@@ -27,18 +29,20 @@ export function CoursePage() {
   }, [course.data]);
 
   if (!valid) return <NotFoundPage />;
-  if (course.isError) return <><BackToSearch /><ErrorState error={course.error} /></>;
-  if (course.isPending) return <><BackToSearch /><LoadingBlock label="Loading course" rows={4} /></>;
+  if (course.isError) return <TrailPage here="Course" fallback={SEARCH}><ErrorState error={course.error} /></TrailPage>;
+  if (course.isPending) return <TrailPage here="Course" fallback={SEARCH}><LoadingBlock label="Loading course" rows={4} /></TrailPage>;
 
   const c = course.data;
   return (
-    <>
-      <BackToSearch />
+    <TrailPage here={`${c.code} ${c.course_title}`} fallback={SEARCH}>
       <header className="entity-head">
         <div className="entity-code">{c.code}</div>
         <h1>{c.course_title}</h1>
         <div className="chips">
-          <span className="badge">{c.department.department_name}</span>
+          <DrillLink className="badge badge-link" to={`/trends/departments/${c.department.department_id}`}
+            title={`${c.department.department_name}: trends of every course in the department`}>
+            {c.department.department_name}
+          </DrillLink>
           <span className="badge">{c.course_level}</span>
           <span className="badge">{c.course_type}</span>
           <span className="badge">{c.credits} credits</span>
@@ -49,7 +53,7 @@ export function CoursePage() {
       {history.isError && <ErrorState error={history.error} title="Enrollment history unavailable" />}
       {history.isPending && <div className="section"><LoadingBlock label="Loading enrollment" /></div>}
       {history.isSuccess && <CourseEnrollmentView terms={history.data.terms} courseId={id} />}
-    </>
+    </TrailPage>
   );
 }
 
@@ -197,7 +201,7 @@ function SectionsTable({ courseId, terms }: { courseId: number; terms: TermEnrol
             <tbody>
               {sections.data.map((s) => (
                 <tr key={s.section_id}>
-                  <td><Link to={`/sections/${s.section_id}`}>{s.section_code}</Link></td>
+                  <td><DrillLink to={`/sections/${s.section_id}`}>{s.section_code}</DrillLink></td>
                   <td>{s.term_name}</td>
                   <td>{s.instructor_name}</td>
                   <td>{s.delivery_mode}</td>

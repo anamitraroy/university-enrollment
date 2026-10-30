@@ -96,6 +96,26 @@ class DatabaseStateCollector(Collector):
         c.add_metric(["rejected"], lms["events_rejected"])
         yield c
 
+        ing = snap["ingest"]
+        g = GaugeMetricFamily("enrollment_ingestions_24h", "Landing-zone files received in the last 24 h, by outcome",
+                              labels=["status"])
+        for status, n in ing["by_status_24h"].items():
+            g.add_metric([status], n)
+        yield g
+        g = GaugeMetricFamily("enrollment_ingest_oldest_waiting_age_seconds",
+                              "Age of the oldest landing-zone file not yet loaded (0 if none)")
+        g.add_metric([], ing["oldest_waiting_age_s"] or 0)
+        yield g
+        ai = snap["assistant"]
+        g = GaugeMetricFamily("enrollment_assistant_requests_24h", "Assistant questions and summaries, last 24 h",
+                              labels=["status"])
+        g.add_metric(["answered"], ai["answered_24h"])
+        g.add_metric(["failed"], ai["failed_24h"])
+        yield g
+        g = GaugeMetricFamily("enrollment_assistant_tokens_24h", "LLM tokens used in the last 24 h")
+        g.add_metric([], ai["tokens_24h"])
+        yield g
+
         fc = snap["forecast"]
         g = GaugeMetricFamily("enrollment_forecast_backtest_wape", "Backtest WAPE of the latest forecast",
                               labels=["model"])

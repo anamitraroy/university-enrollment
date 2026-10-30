@@ -1,13 +1,15 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { SectionDetail } from "../api/types";
-import { BackToSearch } from "../components/BackToSearch";
+import { DrillLink, TrailPage } from "../components/Trail";
 import { StatTile } from "../components/StatTile";
 import { EmptyState, ErrorState, LoadingBlock } from "../components/States";
 import { fmtInt, fmtPct, termStatusLabel } from "../lib/format";
 import { NotFoundPage } from "./NotFoundPage";
+
+const SEARCH = [{ label: "Search", to: "/" }];
 
 export function SectionPage() {
   const id = Number(useParams().id);
@@ -19,16 +21,14 @@ export function SectionPage() {
   }, [section.data]);
 
   if (!valid) return <NotFoundPage />;
-  if (section.isError) return <><BackToSearch /><ErrorState error={section.error} /></>;
-  if (section.isPending) return <><BackToSearch /><LoadingBlock label="Loading section" rows={4} /></>;
+  if (section.isError) return <TrailPage here="Section" fallback={SEARCH}><ErrorState error={section.error} /></TrailPage>;
+  if (section.isPending) return <TrailPage here="Section" fallback={SEARCH}><LoadingBlock label="Loading section" rows={4} /></TrailPage>;
 
   const s = section.data;
   const repeat = s.enrollment_types["Repeat"] ?? 0;
   return (
-    <>
-      <nav className="breadcrumb" aria-label="Breadcrumb">
-        <Link to="/">Search</Link> / <Link to={`/courses/${s.course_id}`}>{s.course_code}</Link> / {s.section_code}
-      </nav>
+    <TrailPage here={`Section ${s.section_code}`}
+      fallback={[...SEARCH, { label: `${s.course_code} ${s.course_title}`, to: `/courses/${s.course_id}` }]}>
       <header className="entity-head">
         <div className="entity-code">{s.section_code} · {s.term_name}</div>
         <h1>{s.course_title}</h1>
@@ -63,7 +63,7 @@ export function SectionPage() {
       <Roster sectionId={s.section_id} />
       <Engagement s={s} />
       <DataQuality s={s} />
-    </>
+    </TrailPage>
   );
 }
 
@@ -105,7 +105,7 @@ function Programs({ s }: { s: SectionDetail }) {
         <div className="hbars">
           {s.programs.map((p) => (
             <div className="hbar wide" key={p.program_id}>
-              <Link className="hbar-label" to={`/programs/${p.program_id}`}>{p.program_name}</Link>
+              <DrillLink className="hbar-label" to={`/programs/${p.program_id}`}>{p.program_name}</DrillLink>
               <span className="hbar-track"><span className="hbar-fill" style={{ width: `${(p.n / max) * 100}%` }} /></span>
               <span className="hbar-value">{p.n}</span>
             </div>

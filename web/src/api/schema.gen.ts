@@ -3,6 +3,10 @@
 
 export type ApiKeyScope = "read" | "write";
 
+export type DataType = "workbook" | "department" | "program" | "term" | "student" | "instructor" | "course" | "section" | "enrollment" | "student_activity" | "integration_event";
+
+export type IngestionStatus = "queued" | "loading" | "succeeded" | "failed" | "invalid" | "duplicate";
+
 export type OutboxStatus = "pending" | "in_flight" | "delivered" | "failed";
 
 export type RiskFlag = "over_capacity" | "under_utilized" | "ok";
@@ -35,6 +39,21 @@ export interface ApiKeyOut {
   revoked_at: string | null;
   revoked_reason: string | null;
   is_active: boolean;
+}
+
+export interface AskRequest {
+  question: string;
+}
+
+export interface AskResponse {
+  interaction_id: number;
+  question: string;
+  answer: string;
+  tools: ToolCall[];
+  model: string;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  latency_ms: number;
 }
 
 export interface AuditEntry {
@@ -113,6 +132,31 @@ export interface CourseForecast {
   risk_flag: RiskFlag;
 }
 
+export interface CourseTermPoint {
+  term_id: number;
+  term_name: string;
+  season: string;
+  term_seq: number;
+  term_status: TermStatus;
+  sections: number;
+  capacity: number;
+  seats_taken: number;
+  waitlisted: number;
+  demand: number;
+  fill_rate: number | null;
+  offered: boolean;
+  dropped: number;
+}
+
+export interface CourseTrend {
+  course_id: number;
+  code: string;
+  course_title: string;
+  course_status: string;
+  course_level: string;
+  terms: CourseTermPoint[];
+}
+
 export interface CreateApiKeyRequest {
   /** What the key is for, e.g. 'nightly export' */
   name: string;
@@ -142,9 +186,20 @@ export interface Department {
   college_name: string;
 }
 
+/** A department's totals per term, and each of its courses per term. */
+export interface DepartmentCourseTrends {
+  department_id: number;
+  department_code: string;
+  department_name: string;
+  college_name: string;
+  terms: DepartmentTermPoint[];
+  courses: CourseTrend[];
+}
+
 export interface DepartmentTermPoint {
   term_id: number;
   term_name: string;
+  season: string;
   term_seq: number;
   term_status: TermStatus;
   sections: number;
@@ -161,6 +216,19 @@ export interface DepartmentTrend {
   department_name: string;
   college_name: string;
   terms: DepartmentTermPoint[];
+}
+
+/** Optional features and whether this deployment has them configured. */
+export interface Features {
+  landing_zone: boolean;
+  /** Configured and, for Ollama, running with the model downloaded */
+  assistant: boolean;
+  assistant_model: string | null;
+  /** ollama, openai or azure */
+  assistant_provider: string | null;
+  /** Why the assistant can't answer right now, if it can't */
+  assistant_status: string | null;
+  max_upload_mb: number;
 }
 
 export interface ForecastRequest {
@@ -222,6 +290,36 @@ export interface Health {
   status: "ok";
 }
 
+export interface IngestCounts {
+  queued: number;
+  loading: number;
+  succeeded: number;
+  failed: number;
+  invalid: number;
+  duplicate: number;
+}
+
+/** A file that arrived in the landing zone, and what became of it. */
+export interface Ingestion {
+  ingestion_id: number;
+  blob_name: string;
+  etag: string;
+  size_bytes: number | null;
+  data_type: DataType;
+  status: IngestionStatus;
+  trigger: "upload" | "event" | "scan";
+  original_name: string | null;
+  uploaded_by: number | null;
+  uploaded_by_email: string | null;
+  load_batch_id: number | null;
+  forecast_run_id: number | null;
+  attempts: number;
+  error: string | null;
+  received_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
 export interface IntegrationEvent {
   integration_event_id: number;
   source: "dataset" | "app";
@@ -247,6 +345,17 @@ export interface IntegrationSummary {
   failure: number;
   success_rate: number | null;
   avg_attempt_number: number | null;
+}
+
+export interface Interaction {
+  interaction_id: number;
+  kind: "question" | "forecast_summary" | "load_summary";
+  question: string | null;
+  answer: string | null;
+  status: "answered" | "failed";
+  error: string | null;
+  model: string | null;
+  created_at: string;
 }
 
 export interface LmsReject {
@@ -308,6 +417,8 @@ export interface LmsSyncStatus {
 export interface LoadBatch {
   load_batch_id: number;
   source_file: string;
+  /** 'workbook' (a full snapshot) or the one data type loaded */
+  scope: string;
   file_sha256_prefix: string;
   status: RunStatus;
   started_at: string;
@@ -320,6 +431,53 @@ export interface LoadBatch {
   rows_updated: number;
 }
 
+/** One load (a version): its counts per table and its findings per rule. */
+export interface LoadDetail {
+  batch: LoadBatch;
+  tables: LoadTableStats[];
+  rules: LoadRuleCount[];
+}
+
+export interface LoadFinding {
+  dq_issue_id: number;
+  load_batch_id: number;
+  rule_code: string;
+  entity: string;
+  entity_id: number | null;
+  action: string;
+  message: string;
+  details: Record<string, unknown>;
+  /** Row number in the uploaded file (rejected rows) */
+  file_row: number | null;
+  /** The row as it was in the file (rejected rows) */
+  file_values: Record<string, unknown> | null;
+  /** Set when the rejection was carried over from an earlier load */
+  from_load_batch: number | null;
+}
+
+export interface LoadRuleCount {
+  rule_code: string;
+  action: string;
+  entity: string;
+  findings: number;
+  /** Rejections carried over from an earlier load of other data */
+  carried_over: number;
+  description: string;
+}
+
+export interface LoadTableStats {
+  table: string;
+  label: string;
+  read: number | null;
+  accepted: number | null;
+  rejected: number | null;
+  inserted: number | null;
+  updated: number | null;
+  unchanged: number | null;
+  /** Stored rows not in a full workbook (reported, not deleted) */
+  missing_from_source: number | null;
+}
+
 export interface LoginRequest {
   email: string;
   password: string;
@@ -328,6 +486,12 @@ export interface LoginRequest {
 export interface Me {
   user: UserOut;
   csrf_token: string;
+}
+
+export interface OpsAssistant {
+  answered_24h: number;
+  failed_24h: number;
+  tokens_24h: number;
 }
 
 export interface OpsAuth {
@@ -361,6 +525,11 @@ export interface OpsForecast {
   interval_coverage: number | null;
 }
 
+export interface OpsIngest {
+  by_status_24h: IngestCounts;
+  oldest_waiting_age_s: number | null;
+}
+
 export interface OpsIntegration {
   attempts: Record<string, number>;
   attempts_24h: Record<string, number>;
@@ -379,6 +548,8 @@ export interface OpsSummary {
   forecast: OpsForecast | null;
   auth: OpsAuth;
   lms: LmsSyncState;
+  ingest: OpsIngest;
+  assistant: OpsAssistant;
 }
 
 export interface OutboxCounts {
@@ -569,6 +740,13 @@ export interface SectionSummary {
   fill_rate: number | null;
 }
 
+export interface Summary {
+  target: "forecast" | "load";
+  target_id: number;
+  summary: string | null;
+  summary_at: string | null;
+}
+
 export interface Term {
   term_id: number;
   term_name: string;
@@ -619,10 +797,31 @@ export interface TermTrend {
   drop_rate: number | null;
 }
 
+export interface ToolCall {
+  name: string;
+  arguments: Record<string, unknown>;
+  ok: boolean;
+  /** What the tool returned, in a few words (not the data itself) */
+  summary: string;
+}
+
 export interface UpdateUserRequest {
   role?: Role | null;
   is_active?: boolean | null;
   full_name?: string | null;
+}
+
+/** Something that can be uploaded: the full workbook, or one data type. */
+export interface UploadType {
+  key: DataType;
+  label: string;
+  /** Accepted file extensions */
+  formats: string[];
+  /** Sheet names expected (a workbook) or preferred (one data type) */
+  sheets: string[];
+  /** Required columns (one data type) */
+  columns: string[];
+  optional_columns: string[];
 }
 
 export interface UserOut {

@@ -79,6 +79,10 @@ test.describe.serial("Enrollment Insights smoke test", () => {
     const firstSection = page.locator('a[href^="/sections/"]').first();
     sectionPath = (await firstSection.getAttribute("href")) ?? "";
     await firstSection.click();
+    // The way here is shown, each step a link back: Search › CS 110 Algorithms › Section …
+    const crumbs = page.getByRole("navigation", { name: "Breadcrumb" });
+    await expect(crumbs.getByRole("link", { name: "Search" })).toBeVisible();
+    await expect(crumbs.getByRole("link", { name: /CS 110 Algorithms/ })).toBeVisible();
     const roster = page.getByRole("region", { name: "Students", exact: true });
     await expect(roster).toBeVisible();
     // Admins see real student emails, and the view is audited.
@@ -92,7 +96,7 @@ test.describe.serial("Enrollment Insights smoke test", () => {
     await expect(page.getByRole("heading", { name: "Enrollment trends" })).toBeVisible();
     await expect(page.getByRole("figure", { name: "Institution-wide enrollment" })).toBeVisible();
 
-    await nav(page).getByRole("link", { name: "Ops" }).click();
+    await nav(page).getByRole("link", { name: "Operations" }).click();
     await expect(page.getByRole("heading", { name: "Operations" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Data-quality rules" })).toBeVisible();
     await expect(page.getByText("SECTION_OVER_CAPACITY")).toBeVisible();

@@ -2,6 +2,7 @@ import { NavLink, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth/AuthContext";
 import { ErrorState, LoadingBlock } from "./components/States";
 import { AccountPage } from "./pages/AccountPage";
+import { AskPage } from "./pages/AskPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { CoursePage } from "./pages/CoursePage";
 import { ForecastPage } from "./pages/ForecastPage";
@@ -12,6 +13,7 @@ import { OpsPage } from "./pages/OpsPage";
 import { ProgramPage } from "./pages/ProgramPage";
 import { SearchPage } from "./pages/SearchPage";
 import { SectionPage } from "./pages/SectionPage";
+import { DepartmentTrendsPage } from "./pages/DepartmentTrendsPage";
 import { TrendsPage } from "./pages/TrendsPage";
 import { UsersPage } from "./pages/UsersPage";
 
@@ -39,8 +41,9 @@ export function App() {
           <NavLink to="/" end>Search</NavLink>
           <NavLink to="/trends">Trends</NavLink>
           <NavLink to="/forecast">Forecast</NavLink>
+          <NavLink to="/ask">Ask</NavLink>
           <NavLink to="/integrations">Integrations</NavLink>
-          <NavLink to="/ops">Ops</NavLink>
+          <NavLink to="/ops">Operations</NavLink>
           {auth.isAdmin && <NavLink to="/admin/users">Users</NavLink>}
         </nav>
         <div className="user-menu">
@@ -58,7 +61,9 @@ export function App() {
           <Route path="/programs/:id" element={<ProgramPage />} />
           <Route path="/sections/:id" element={<SectionPage />} />
           <Route path="/trends" element={<TrendsPage />} />
+          <Route path="/trends/departments/:id" element={<DepartmentTrendsPage />} />
           <Route path="/forecast" element={<ForecastPage />} />
+          <Route path="/ask" element={<AskPage />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
           <Route path="/ops" element={<OpsPage />} />
           <Route path="/account" element={<AccountPage />} />

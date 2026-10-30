@@ -19,7 +19,7 @@ def derive_terms(terms: pd.DataFrame) -> tuple[pd.DataFrame, list[Issue]]:
     issues = from_mask(df, bad, entity=TERMS.name, pk=TERMS.pk, rule_code="TERM_SEASON_UNKNOWN",
                        severity="error", action="rejected",
                        message="term_name must start with a season (Fall, Spring, Summer)",
-                       detail_cols=("term_name",))
+                       detail_cols=("term_name",), row_numbers=True)
     df = df.loc[~bad].copy()
     df["term_seq"] = df["start_date"].rank(method="first").astype("Int64")
     return df, issues

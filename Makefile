@@ -3,7 +3,7 @@ COMPOSE := docker compose
 DATASET := /data/University_Student_Synthetic_Dataset.xlsx
 -include .env
 
-.PHONY: api-types dashboard env-file e2e load web-test lms-sync lms-burst lms-failures lms-healthy monitoring monitoring-down monitoring-reload reset-password sis-failures sis-timeouts sis-healthy up down reset build migrate etl forecast etl-dry test test-db lint logs psql web-dev
+.PHONY: ai ai-down api-types dashboard env-file e2e ingest-once ingestions load web-test lms-sync lms-burst lms-failures lms-healthy monitoring monitoring-down monitoring-reload reset-password sis-failures sis-timeouts sis-healthy up down reset build migrate etl forecast etl-dry test test-db lint logs psql web-dev
 
 # Creates .env from the example only if it is missing. Deliberately not a rule named .env:
 # make would then try to (re)create it on every run because of the include above.
@@ -25,8 +25,8 @@ web-test:  ## Frontend unit and component tests (Vitest, in Docker; no local Nod
 web-dev:  ## Frontend with hot reload on :5173 (API must be running: make up)
 	cd web && npm install && npm run dev
 
-down:  ## Stop everything, including monitoring if it is running
-	$(COMPOSE) --profile monitoring down
+down:  ## Stop everything, including monitoring and the local model if they are running
+	$(COMPOSE) --profile monitoring --profile ai down
 
 reset: env-file  ## Wipe all volumes (database, SIS, monitoring) and start from scratch
 	$(COMPOSE) --profile monitoring down -v
@@ -38,14 +38,14 @@ build: env-file
 migrate: env-file
 	$(COMPOSE) run --rm migrate
 
-etl: env-file  ## Re-run the load (idempotent)
-	$(COMPOSE) run --rm etl
+etl: env-file  ## Re-run the load (idempotent); or one file in data/: make etl FILE=data/new.csv TYPE=enrollment
+	$(if $(FILE),$(COMPOSE) run --rm etl python -m app.etl.run --file /data/$(notdir $(FILE)) --type $(or $(TYPE),workbook),$(COMPOSE) run --rm etl)
 
 forecast: env-file  ## Run a new forecast for the next open term
 	$(COMPOSE) run --rm forecast
 
-etl-dry: env-file  ## Validate the workbook without touching the database
-	$(COMPOSE) run --rm --no-deps etl python -m app.etl.run --file $(DATASET) --dry-run
+etl-dry: env-file  ## Validate without loading; one data type (checked against the database): FILE=data/x.csv TYPE=enrollment
+	$(COMPOSE) run --rm --no-deps etl python -m app.etl.run --file $(if $(FILE),/data/$(notdir $(FILE)),$(DATASET)) --type $(or $(TYPE),workbook) --dry-run
 
 test: env-file  ## Unit tests (no database)
 	$(COMPOSE) run --rm --no-deps --build -v $(PWD)/data:/data:ro migrate pytest -q tests/unit
@@ -99,6 +99,12 @@ LMS_ADMIN = curl -s -X POST -H "Authorization: Bearer $(LMS_API_TOKEN)" -H "Cont
 lms-sync: env-file  ## Pull from the LMS now and print what was stored
 	$(COMPOSE) exec -T lms-sync python -m app.integration.lms_sync
 
+ingest-once: env-file  ## Landing zone: handle queued events and scan for unprocessed workbooks now
+	$(COMPOSE) exec -T ingest python -m app.ingest.service --once
+
+ingestions: env-file  ## Landing zone: the most recent workbooks and what happened to them
+	@$(COMPOSE) exec -T db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -c "SELECT ingestion_id, original_name, data_type, status, trigger, attempts, load_batch_id, left(error, 60) AS error, received_at FROM etl.ingestions ORDER BY ingestion_id DESC LIMIT 15"'
+
 lms-burst: env-file  ## Add a backlog of activity to the LMS, e.g. make lms-burst COUNT=2000
 	@$(LMS_ADMIN) $(LMS_URL)/burst -d '{"count": $(or $(COUNT),1000)}'; echo
 
@@ -108,7 +114,23 @@ lms-failures: env-file  ## Make the LMS fail a share of requests, e.g. make lms-
 lms-healthy: env-file  ## Back to the default failure and rate-limit rates
 	@$(LMS_ADMIN) $(LMS_URL)/failure-mode -d '{"failure_rate": 0.05, "rate_limit_rate": 0.03}'; echo
 
+# ---- local LLM (Ollama, opt-in) ----
+# The warm-up reads from /dev/null: with no terminal, `ollama run` reads its input to the end before sending the
+# prompt, so it would otherwise wait on the keyboard. A failed warm-up is not fatal: the first question loads it.
+ai: env-file  ## Start the local LLM (Ollama) and download LLM_MODEL once (a few GB); GPU=1 for NVIDIA
+	$(COMPOSE) $(if $(GPU),-f docker-compose.yml -f docker-compose.gpu.yml) --profile ai up -d ollama
+	$(COMPOSE) --profile ai run --rm ollama-pull
+	@echo "Loading the model into memory (a minute or two on a CPU; the first question would otherwise wait)..."
+	@$(COMPOSE) --profile ai exec -T ollama ollama run $(or $(LLM_MODEL),qwen2.5:7b) "Reply with OK." \
+		< /dev/null > /dev/null 2>&1 \
+		&& echo "Model ready: $(or $(LLM_MODEL),qwen2.5:7b). The Ask page and the summaries are on (refresh the page)." \
+		|| echo "Could not preload the model; it loads on the first question. See: docker compose logs ollama"
+
 # ---- monitoring (Prometheus + Grafana, opt-in) ----
+
+ai-down:  ## Stop the local LLM (keeps the downloaded model)
+	$(COMPOSE) --profile ai stop ollama
+
 monitoring: env-file  ## Start Prometheus and Grafana next to a running stack (make up first)
 	@test -n "$(GRAFANA_ADMIN_PASSWORD)" || { echo "Set GRAFANA_ADMIN_PASSWORD in .env first"; exit 1; }
 	$(COMPOSE) --profile monitoring up -d --no-deps prometheus grafana

@@ -187,3 +187,71 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 > Now check if there are any other claims made in the .md files that are overstated/not in line with the actual code.
 
 *Result:* every factual claim in the README, OVERVIEW, ARCHITECTURE, DECISIONS, RUNBOOK and AI_USAGE checked against the code, the configuration and the data; one code fix and a set of corrections ([`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md), items 35–42).
+
+**Prompt 31**
+> All tests passed. Now I want to do the azure integrations, #1 (object storage as data landing zone) and #8 (plain language questions/summary) from your suggestions.
+
+*Answers to the AI's questions:* no Azure access yet (build it to work once configured; Azurite and a scripted model meanwhile); event message queue, plus a periodic scan; an upload page for admins; all three AI features (ask a question, forecast summary, load summary).
+
+*Result:* the landing zone and the assistant ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 14).
+
+**Prompt 32**
+> For the file uploads, how does it work? Does it expect all the individual sheets? What if the sheets are not named properly?
+
+*Result:* an explanation in the conversation (all ten sheets, exact names, the whole file rejected with the reason; links checked only within the file), with suggested improvements.
+
+**Prompt 33**
+> Give options to the user. When uploading, allow the user to select the type of data being uploaded, and allow them to upload a csv or xlsx for that type of data only. Make sure versioning stays correct. Also explain here and in the md files what would need to be done to sync first time or incoming data via API or any other way for a production scale amount of data.
+
+*Result:* uploads of one data type, versioning rules, and the production-scale data-sync section ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 15).
+
+**Prompt 34**
+> Why does the Ops page show this many flagged records?
+
+*Result:* an explanation in the conversation: the 13,473 findings broken down by rule (mostly the synthetic data's activity timestamps outside their term), counted per finding, not per row.
+
+**Prompt 35**
+> No, just add a little explanation below the header for Data-quality rules. Also give a clickable expander beside the rule, so that it's easier for the user to know that it can be expanded. Also give an option to export an xlsx sheet for the records identified in each rule.
+
+*Result:* [`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 16.
+
+**Prompt 36**
+> Make the following changes: In the header, change the Ops to Operations. In Trends, implement to drill down into each department and give course-wise trends. Also, comparison is done currently against the same season a year earlier. Also add a comparison for same term on a 2 year average. When uploading a file, recent loads show succeeded. It should show completed. Also is there a way to drill down into a load and view which records were rejected and why? For the DUPLICATE_COURSE_IN_TERM flagged records, some students were initially waitlisted and then enrolled. They should not be flagged. Check for similar logical issues with other flags and fix them.
+
+*Result:* [`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 17.
+
+**Prompt 37**
+> Indicate for clickable links for sections, department, etc so that it is obvious to the user. Also show the clickable links during nested navigation while doing drill down. Some of the logs in the integrations page are getting too long. Show 15-20 by default and give the option to load more and load all. The Azure openAI api is not an option for me. What would be the best alternative to achieve the same result in a similar manner?
+
+*Result:* [`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 18; the language-model alternatives were answered in the conversation.
+
+**Prompt 38**
+> Go ahead and use ollama
+
+*Result:* [`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 19.
+
+**Prompt 39**
+> where do I set the LLM_PROVIDER, LLM_MODEL and other seetings? Also, give me a few examples of what queries can be written using the LLM.
+
+*Result:* an answer in the conversation (`.env`, how to apply changes, example questions).
+
+**Prompt 40**
+> The ask page still says azure and azure openai, it should say LLM. Check in the code and documentation and update accordingly.
+
+*Result:* [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md), item 8o.
+
+**Prompt 41**
+> I ran the generate summary in the In plain english section in the forecast page. It gave me a 504 error and said Could not write the summary Request failed (504). Asking How has enrollment in Computer Science changed over the last year? in the ask page also gave me the same error. I did run make ai then make up
+
+*Result:* [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md), item 8p.
+
+**Prompt 42**
+> How does asking the LLM work? Give me the full workflow in brief. Also update all .md files and share them with me.
+
+*Result:* the workflow in the conversation, and in [`OVERVIEW.md`](../OVERVIEW.md) §7 (steps) and [`ARCHITECTURE.md`](../ARCHITECTURE.md) (*A question to the assistant*, now with the readiness check, nginx and the time budget).
+
+**Prompt 43**
+> In the quick start section of readme.md, add how to start the optional services as well (monitoring, ai, etc.)
+
+*Result:* README › Quick start › *Optional services* (the LLM, monitoring, the browser test and the load test: how to start and stop each, and what it gives).
+

@@ -239,7 +239,7 @@ def term_trends(conn: Connection) -> list[dict[str, Any]]:
 def department_trends(conn: Connection) -> list[dict[str, Any]]:
     rows = _rows(conn, """
         SELECT d.department_id, d.department_code, d.department_name, d.college_name,
-               t.term_id, t.term_name, t.term_seq, t.status AS term_status,
+               t.term_id, t.term_name, t.season, t.term_seq, t.status AS term_status,
                COALESCE(x.sections, 0) AS sections, COALESCE(x.capacity, 0) AS capacity,
                COALESCE(x.seats_taken, 0) AS seats_taken, COALESCE(x.waitlisted, 0) AS waitlisted,
                COALESCE(x.demand, 0) AS demand, x.fill_rate::float AS fill_rate
@@ -253,9 +253,39 @@ def department_trends(conn: Connection) -> list[dict[str, Any]]:
         dept = departments.setdefault(r["department_id"], {
             "department_id": r["department_id"], "department_code": r["department_code"],
             "department_name": r["department_name"], "college_name": r["college_name"], "terms": []})
-        dept["terms"].append({k: r[k] for k in ("term_id", "term_name", "term_seq", "term_status", "sections",
-                                                "capacity", "seats_taken", "waitlisted", "demand", "fill_rate")})
+        dept["terms"].append({k: r[k] for k in ("term_id", "term_name", "season", "term_seq", "term_status",
+                                                "sections", "capacity", "seats_taken", "waitlisted", "demand",
+                                                "fill_rate")})
     return list(departments.values())
+
+
+def department_course_trends(conn: Connection, department_id: int) -> dict[str, Any]:
+    """One department: its totals per term and every course's enrollment per term (courses not offered in a
+    term have offered = false and zeros), for the course-by-course trends drill-down."""
+    dept = _one(conn, "SELECT department_id, department_code, department_name, college_name "
+                      "FROM core.departments WHERE department_id = :id", "department", department_id,
+                id=department_id)
+    totals = [d for d in department_trends(conn) if d["department_id"] == department_id][0]["terms"]
+    rows = _rows(conn, f"""
+        SELECT c.course_id, c.subject_code || ' ' || c.course_number AS code, c.course_title, c.status AS course_status,
+               c.course_level, {_TERM_COLS},
+               (x.course_id IS NOT NULL) AS offered,
+               COALESCE(x.sections, 0) AS sections, COALESCE(x.capacity, 0) AS capacity,
+               COALESCE(x.seats_taken, 0) AS seats_taken, COALESCE(x.waitlisted, 0) AS waitlisted,
+               COALESCE(x.dropped, 0) AS dropped, COALESCE(x.demand, 0) AS demand, x.fill_rate::float AS fill_rate
+        FROM core.courses c
+        CROSS JOIN core.terms t
+        LEFT JOIN analytics.mv_course_term_enrollment x ON x.course_id = c.course_id AND x.term_id = t.term_id
+        WHERE c.department_id = :id
+        ORDER BY c.subject_code, c.course_number, t.term_seq""", id=department_id)
+    courses: dict[int, dict[str, Any]] = {}
+    for r in rows:
+        course = courses.setdefault(r["course_id"], {k: r[k] for k in (
+            "course_id", "code", "course_title", "course_status", "course_level")} | {"terms": []})
+        course["terms"].append({k: r[k] for k in (
+            "term_id", "term_name", "season", "term_seq", "term_status", "offered", "sections", "capacity",
+            "seats_taken", "waitlisted", "dropped", "demand", "fill_rate")})
+    return {**dept, "terms": totals, "courses": list(courses.values())}
 
 
 # ---------------------------------------------------------------- forecasts

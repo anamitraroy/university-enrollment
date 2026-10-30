@@ -389,6 +389,100 @@ Not re-checked: the dated records (PROGRESS.md and the earlier phases of this lo
 
 ---
 
+## Phase 14: Azure landing zone and plain-language assistant
+
+**My instruction:** add two Azure integrations: object storage as the data landing zone, and plain-language questions and summaries. My choices when asked: build it to work without Azure access yet (Azurite for storage; the assistant off until `AZURE_OPENAI_*` is set; tests use a scripted model); Event Grid-style events on a Storage Queue, plus a periodic scan; an admin upload page; three AI features (ask a question, forecast summary, load summary).
+
+**What was built:**
+- **Landing zone** (`app/ingest/`, migration `0007`): a `LandingStore` interface with an Azure SDK implementation (connection string or managed identity) and an in-memory one for tests; Event Grid *BlobCreated* messages (and CloudEvents) parsed and filtered to `incoming/*.xlsx`; the `ingest` service (queue, then a scan every 5 minutes); `etl.ingestions` keyed by blob name and ETag with a claim, duplicate detection by SHA-256, archive to `processed/` or `failed/`, retries and giving up after 5; a forecast and summaries after each load. `app/etl/run.py` gained `load_file()`, shared by `make etl` and the service. Upload API (`POST /ingestions`, admin) with extension, signature and size checks and audited uploads; Azurite in Compose.
+- **Assistant** (`app/assistant/`): an Azure OpenAI REST client (standard library, one retry on 429/5xx, no sampling parameters); 9 read-only, aggregated tools; the tool loop (6 rounds), budget (30 an hour per user) and `ai.interactions` record; summaries from facts computed in SQL, stored on the forecast run and load batch. Endpoints for asking, history and summaries; 503 when not configured.
+- **Frontend:** an **Ask** page (answers with their tools linked to pages, history, example questions), *In plain English* on the Forecast page, the load summary and **Data uploads** on the Ops page, all hidden or explained when not configured.
+- **Monitoring:** four metrics, three alerts (`IngestionFailed`, `IngestionStuck`, `AssistantFailing`), a dashboard row (30 panels).
+- **Tests:** 18 unit, 18 database and 6 frontend tests (see [`OVERVIEW.md`](../OVERVIEW.md#11-testing-approach)).
+
+**How the AI checked it before delivery:**
+- Migration 0007 up, down and up on the local Postgres.
+- Every ingest path on the local Postgres with the in-memory store and the real workbook: the start-up workbook recognized as a duplicate, a repeated event loading once, a new file, the scan, an unreadable file moved to `failed/`, retries and giving up (from events and from the scan alone).
+- The assistant against a local server standing in for Azure OpenAI: request path, `api-key` header, no sampling parameters, tool-call ids, no student emails or numbers in anything sent, no instructor in the section tool, every tool on real data, the round limit, a 401 recorded as failed, the budget, summaries stored.
+- ruff, mypy (without the Pydantic plugin, which needs packages the sandbox lacks), the TypeScript compiler, the frontend helper tests, the dashboard and metric checks.
+
+**Not verifiable in the sandbox (first run is `make up` and the test suite):** the Azure SDK calls against Azurite, the FastAPI endpoints (upload, ask, summaries), and the new React components at runtime.
+
+Corrections it made to its own work: items 43 to 46 in [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md).
+
+---
+
+## Phase 15: uploads of one data type, versioning, production-scale sync
+
+**My instruction:** let the uploader choose the type of data being uploaded and send a CSV or XLSX of just that type; keep versioning correct; explain what production-scale first-time and incoming sync would need.
+
+**What was built:**
+- `app/etl/sources.py`: what can be uploaded (the full workbook, or one of the ten data types), reading CSV (UTF-8 or Windows-1252, comma or semicolon) and XLSX (the matching sheet, or the only one), and forgiving sheet and column names with "closest found" suggestions. `read_workbook` now goes through it.
+- One data type is validated against the stored data inside the load's transaction and lock (`Loader.load_partial`): parents and unique values checked against stored rows, ids owned by the running system refused, quality rules over the combined data, corrections to stored rows written, terms renumbered without breaking the unique sequence, rejections of untouched tables carried over so the latest batch describes the whole dataset.
+- Versioning: batches record their scope (migration `0008`); the landing zone loads files in the order received (the claim waits for older pending files), skips only a file identical to the latest load, and fails waiting files whose blob was deleted so they can't block others.
+- Upload API with `data_type`, `GET /ingestions/types` (formats, sheets, columns), CSV checks; nginx accepts uploads up to 30 MB on that route; the Ops page's type picker with the expected columns, a data-type column, and what each load contained; `make etl` / `make etl-dry` with `FILE=` and `TYPE=`.
+- Docs: how one data type is loaded and versioned, and a production-scale data-sync section (bulk first load, CDC and other feeds, versions from the source, history, deletes, throughput, contracts).
+
+**How the AI checked it:** migration 0008 up, down and up; the real loader against the local Postgres through the driver stand-in (an enrollments CSV: rows updated, a new row inserted, an orphan rejected, findings over the whole dataset matching the stored data, raw rows kept; a new earlier term renumbering every term; both restored afterwards); 12 landing-zone database tests and the assistant tests through the stand-ins; the new unit tests; ruff, mypy (without the Pydantic plugin), the TypeScript compiler and the frontend helper tests.
+
+**Not verifiable in the sandbox:** the upload endpoints and the Ops page at runtime, nginx's new location (CI runs `nginx -t`), and Azurite.
+
+Corrections it made to its own work: items 47 to 50 in [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md).
+
+---
+
+## Phase 16: explaining and exporting data-quality findings
+
+**My instruction:** a short explanation under the *Data-quality rules* header, a visible expander beside each rule, and an Excel export of the records each rule identified.
+
+**What was built:** the explanation (what rejected, corrected and flagged mean; counts are findings; most come from the synthetic data); a ▸ expander column that rotates when open, with an accessible label, next to the still-clickable rule code; a **Download .xlsx** button per rule. `GET /api/v1/ops/data-quality/{rule}/export` (`app/quality_export.py`) writes every finding of the rule in the latest load: what the rule saw at load time, then the record as stored now (or "no" for rejected rows), plus an About sheet. Student names, emails and numbers are masked for analysts as on the roster; admins' exports with student details are audited as `pii.quality_exported`, others as `ops.quality_exported`; values starting with `=` are written as text; times are UTC.
+
+**How the AI checked it:** the export against the local Postgres for three rules (7,218 rows in 2.7 s, 586 KB), and for a student finding masked and unmasked, including a formula-like value; the cell helpers in a unit test; ruff, mypy and the TypeScript compiler. **Not verifiable here:** the endpoint through FastAPI and the button in a browser (database tests cover the endpoint).
+
+---
+
+## Phase 17: Operations naming, trends drill-down, load drill-down, rule logic
+
+**My instruction:** rename Ops to Operations; drill into each department for course-wise trends and add a comparison with the same term's two-year average; show "Completed" instead of "succeeded" for loads and let a load be opened to see which records were rejected and why; stop flagging students who were waitlisted and then enrolled as duplicates, and check the other rules for similar logic problems.
+
+**What was built:**
+- *Operations* in the navigation, page title and docs.
+- Trends: each comparison with the same season a year earlier **and** that season's average over the two previous years (`web/src/lib/trends.ts`); a department drill-down page (`/trends/departments/:id`, API `GET /trends/departments/{id}`) with the department's tiles and chart and every course's demand per term, both comparisons, fill rate and sections. Years a course didn't run are left out of its comparisons.
+- Loads: status labels Completed / Failed / Running; ▸ on each load opens its counts per table, findings per rule, and every rejected row with its row number in the file, the reason and its values in the file (`GET /ops/loads/{id}`, `GET /ops/loads/{id}/findings`, `GET /ops/loads/{id}/export`). Rejections now record their file row number. The Excel export became one sheet per kind of record, with rejected rows as they were in the file.
+- Rule logic, after checking each rule's findings in the data:
+  - `DUPLICATE_COURSE_IN_TERM` counts only seats (Enrolled, Completed): 62 → 48. The 14 findings removed are 7 students: 2 waitlisted in one section and seated in another, 5 who dropped one section and took another.
+  - `ACTIVITY_OUTSIDE_TERM` allows 14 days either side (course sites open early and close after grading): 7,218 → 7,013.
+  - Cancelled sections are left out of `SECTION_OVER_CAPACITY`, `DUPLICATE_SECTION_CODE` and `INACTIVE_COURSE_SCHEDULED` (none in this dataset, so no change in counts).
+  - Checked and kept: `ENROLLED_AFTER_TERM_END` (enrollment dates run up to 21 months after the term ends, median about 7 months: a real problem), `GRADE_ON_UNFINISHED_ENROLLMENT` (1,015 *Enrolled* rows with grades in closed terms, whose status was never set to Completed, and 171 *Waitlisted* rows with grades), `COMPLETED_IN_OPEN_TERM`, `SECTION_STATUS_CONFLICT` (59 sections still *Open* in closed terms), `WITHDRAWAL_GRADE_ON_COMPLETED`, `GRADE_SCORE_MISMATCH`.
+
+**How the AI checked it:** the rule changes on the workbook (new counts above) and unit tests for each; a full reload and a one-type upload with three bad rows against the local Postgres, then the load detail, the rejected rows with their file rows and values, and the export; the department drill-down's sums against the department totals; the comparison helpers in tests; ruff, mypy, the TypeScript compiler.
+
+---
+
+## Phase 18: obvious links, drill-down breadcrumbs, paged logs
+
+**My instruction:** make clickable links (sections, departments, …) obvious, show the links back during nested drill-downs, and keep the Integrations logs short with *load more* and *load all*.
+
+**What was built:** link styling in page content (color, hover underline; a chevron on drill-down links; department badges link to that department's trends); `components/Trail.tsx` (`TrailPage`, `DrillLink`, `Breadcrumbs`), which carries the way the user came through the navigation state and shows it as a breadcrumb with links back, with a usual fallback when a page is opened directly; it replaces the old "← Search" link. `limit` and `offset` on the deliveries, attempts and LMS-reject endpoints (a new `GET /integrations/lms/rejects`), `lib/usePagedList.ts` and `components/LoadMore.tsx`: 20 rows first, **Load more**, **Load all** (in pages of 500), **Show fewer**, still live.
+
+**How the AI checked it:** the paging helper and the breadcrumb component in tests, the TypeScript compiler, ruff and mypy; an e2e step now checks the breadcrumb on the section page. **Not verifiable here:** how it looks in a browser.
+
+---
+
+## Phase 19: a local language model with Ollama instead of Azure OpenAI
+
+**My instruction:** Azure OpenAI isn't an option; use Ollama.
+
+**What was built:**
+- `app/assistant/llm.py`: one client for every provider, in the OpenAI chat-completions format: `ollama` (the default), `openai` (any OpenAI-compatible API) and `azure`. It sends the model name and a low temperature to Ollama and OpenAI-compatible servers, and normalizes tool arguments some servers return as objects. It gives Ollama-specific advice in errors (`make ai` when the server is down or the model missing). `unavailable_reason()` checks that Ollama answers and has the model (cached 30 s).
+- Settings `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_TIMEOUT_S`, `LLM_TEMPERATURE`. Compose defaults to Ollama at `http://ollama:11434` with `qwen2.5:7b`.
+- Compose services `ollama` (`ollama/ollama:0.23.4`, context 16,384, kept loaded for 30 minutes, bound to localhost) and `ollama-pull`, both in the `ai` profile, plus `docker-compose.gpu.yml`. `make ai` (`GPU=1`) and `make ai-down`.
+- `/features` reports the provider and why the model isn't ready; the Ask page and the summaries say how to start it; the ingest service skips summaries while it isn't ready. Wording in the alert, dashboard and metric help is provider-neutral.
+
+**How the AI checked it:** the client against a local stand-in server for each provider's request shape, the readiness check (server up, model present, server down), a missing model's 404, retries and errors; the assistant's database tests with a scripted model; ruff, mypy, the TypeScript compiler, the dashboard check. **Not verifiable here:** pulling the image and the model, and the quality of the local model's answers; the first real answers come from `make ai`.
+
+---
+
 ## Architecture help
 
 | Topic | What the AI proposed | Why I kept it |

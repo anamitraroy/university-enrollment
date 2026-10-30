@@ -9,6 +9,7 @@
   --text-muted: #6f6e69;
   --accent: #2a78d6;
   --accent-wash: rgba(42, 120, 214, 0.1);
+  --link: #1f64b8;
   --focus: #2a78d6;
 
   --series-1: #2a78d6;
@@ -42,6 +43,7 @@
     --text-muted: #9a9890;
     --accent: #3987e5;
     --accent-wash: rgba(57, 135, 229, 0.16);
+    --link: #7fb2ef;
     --focus: #6da7ec;
 
     --series-1: #3987e5;
@@ -72,6 +74,20 @@ body {
 }
 
 a { color: inherit; }
+/* Links in page content look like links: colored, underlined on hover. Drill-down links (to a course,
+   section, program or department) also end in a chevron, so it's clear they lead one level deeper. */
+main a:not(.button):not(.hbar-label):not(.card-link) { color: var(--link); text-decoration: underline; text-decoration-color:
+  color-mix(in srgb, var(--link) 35%, transparent); text-underline-offset: 3px; }
+main a:not(.button):not(.hbar-label):not(.card-link):hover { text-decoration-color: currentColor; }
+a.drill { font-weight: 500; }
+a.drill.card-link::after { content: none; }
+.result a .name { color: var(--link); font-weight: 600; }
+.result a:hover .name { text-decoration: underline; text-underline-offset: 3px; }
+main a.badge-link { color: inherit; text-decoration: none; }
+main a.badge-link:hover, main a.badge-link:focus-visible { border-color: var(--link); color: var(--link); }
+a.drill.badge-link::after { content: " ›"; opacity: .7; }
+a.drill::after { content: " ›"; text-decoration: none; display: inline-block; margin-left: 2px; opacity: .7; }
+a.hbar-label { color: var(--link); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 
 /* ---------- layout ---------- */
@@ -105,8 +121,11 @@ h2 { font-size: 17px; margin: 0; font-weight: 600; }
 .muted { color: var(--text-muted); font-size: 13px; }
 
 .breadcrumb { font-size: 14px; color: var(--text-secondary); margin-bottom: 12px; }
-.breadcrumb a { text-decoration: none; }
-.breadcrumb a:hover { text-decoration: underline; }
+.breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.breadcrumb ol { display: contents; list-style: none; }
+.breadcrumb li { display: inline-flex; align-items: center; gap: 6px; }
+.breadcrumb li + li::before { content: "›"; color: var(--text-muted); }
+.breadcrumb [aria-current="page"] { color: var(--text-primary); font-weight: 500; }
 
 /* ---------- search ---------- */
 .search-hero h1 { margin-bottom: 6px; }
@@ -272,6 +291,17 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 /* ---------- ops ---------- */
 .linklike { font: inherit; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; text-align: left; }
 .linklike:hover code { text-decoration: underline; }
+.expander { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 6px;
+  border: 1px solid var(--border, #d0d4dc); background: transparent; color: inherit; cursor: pointer; font-size: 12px; }
+.expander:hover, .expander:focus-visible { background: var(--surface-2, rgba(127, 127, 127, .12)); }
+.expander span { display: inline-block; transition: transform .15s ease; }
+.expander.open span { transform: rotate(90deg); }
+.row-open > td { border-bottom-color: transparent; }
 .samples { display: grid; gap: 6px; padding: 4px 0; }
 .sample { display: grid; grid-template-columns: 180px 1fr; gap: 12px; font-size: 13px; }
 .sample code { white-space: normal; word-break: break-word; }
+.load-detail { padding: 6px 0 10px; }
+.load-detail table.compact { width: auto; min-width: 520px; }
+.load-detail table.compact th, .load-detail table.compact td { padding: 4px 10px; }
+
+.load-more { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }

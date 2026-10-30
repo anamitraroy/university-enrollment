@@ -150,3 +150,73 @@ def test_access_log_names_the_caller(monkeypatch):
     _key_app(monkeypatch).get("/api/v1/terms", headers=GOOD)
     access = [kw for event, kw in lines if event == "http.request" and kw["path"] == "/api/v1/terms"]
     assert access and access[0]["user_id"] == 3 and access[0]["api_key"] == "eik_AbCd2345"
+
+
+def _admin_client():
+    app = create_app()
+    app.dependency_overrides[get_connection] = lambda: None
+    app.dependency_overrides[require_user] = lambda: CurrentUser(1, "a@example.edu", "Admin", "admin", False, 1, "x")
+    return TestClient(app)
+
+
+def test_features_report_what_is_configured(client, monkeypatch):
+    from app.assistant import llm
+    from app.core.config import get_settings
+
+    s = get_settings()
+    monkeypatch.setattr(s, "llm_provider", "")
+    body = client.get("/api/v1/features").json()
+    assert body["assistant"] is False and body["assistant_status"] is None and body["assistant_provider"] is None
+    for k, v in {"llm_provider": "ollama", "llm_base_url": "http://ollama:11434", "llm_model": "qwen2.5:7b"}.items():
+        monkeypatch.setattr(s, k, v)
+    monkeypatch.setattr(llm, "unavailable_reason", lambda _s: "Ollama is not running: start it with `make ai`")
+    monkeypatch.setattr("app.api.landing.unavailable_reason", llm.unavailable_reason)
+    body = client.get("/api/v1/features").json()
+    assert body["assistant"] is False and "make ai" in body["assistant_status"]
+    assert (body["assistant_provider"], body["assistant_model"]) == ("ollama", "qwen2.5:7b")
+    monkeypatch.setattr("app.api.landing.unavailable_reason", lambda _s: None)
+    assert client.get("/api/v1/features").json()["assistant"] is True
+
+
+@pytest.mark.parametrize("method,path,body", [
+    ("post", "/api/v1/assistant/ask", {"question": "How many sections?"}),
+    ("post", "/api/v1/forecasts/1/summary", None),
+    ("post", "/api/v1/ops/loads/1/summary", None),
+])
+def test_assistant_routes_say_when_not_configured(client, monkeypatch, method, path, body):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "llm_provider", "")
+    r = getattr(client, method)(path, json=body)
+    assert r.status_code == 503 and r.json()["error"]["code"] == "assistant_not_configured"
+
+
+def test_question_length_is_validated(client):
+    assert client.post("/api/v1/assistant/ask", json={"question": "?"}).status_code == 422
+    assert client.post("/api/v1/assistant/ask", json={"question": "x" * 1001}).status_code == 422
+
+
+def test_upload_needs_an_admin_and_a_configured_landing_zone(client, monkeypatch):
+    from app.core.config import get_settings
+
+    files = {"file": ("w.xlsx", b"PK\x03\x04rest", "application/octet-stream")}
+    assert client.post("/api/v1/ingestions", files=files).status_code == 403
+    monkeypatch.setattr(get_settings(), "azure_storage_connection_string", "")
+    monkeypatch.setattr(get_settings(), "azure_storage_blob_url", "")
+    r = _admin_client().post("/api/v1/ingestions", files=files)
+    assert r.status_code == 503 and r.json()["error"]["code"] == "landing_zone_not_configured"
+
+
+def test_export_cells_are_excel_safe():
+    from datetime import UTC, datetime, timedelta, timezone
+
+    from openpyxl import Workbook
+
+    from app.quality_export import _cell, _value
+
+    ws = Workbook(write_only=True).create_sheet()
+    assert _cell(ws, "=SUM(A1:A9)").data_type == "s"                       # text, never a formula
+    aware = datetime(2026, 10, 30, 12, 0, tzinfo=timezone(timedelta(hours=-5)))
+    assert _value(aware) == datetime(2026, 10, 30, 17, 0) and _value(aware).tzinfo is None   # Excel has no zones
+    assert _value("2026-10-30T12:00:00+00:00") == datetime(2026, 10, 30, 12, 0)
+    assert _value({"a": 1}) == "{'a': 1}" and _value(datetime(2026, 1, 1, tzinfo=UTC)).tzinfo is None

@@ -1,9 +1,10 @@
 import { useEffect } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { SearchType } from "../api/types";
 import { EmptyState, ErrorState, LoadingBlock } from "../components/States";
+import { DrillLink, TrailPage } from "../components/Trail";
 import { useDebouncedValue } from "../lib/useDebouncedValue";
 
 const TYPES: { value: SearchType; label: string }[] = [
@@ -14,7 +15,6 @@ const TYPES: { value: SearchType; label: string }[] = [
 
 export function SearchPage() {
   const [params, setParams] = useSearchParams();
-  const location = useLocation();
   const q = params.get("q") ?? "";
   const type = (TYPES.find((t) => t.value === params.get("type"))?.value ?? "all") as SearchType;
   const debouncedQ = useDebouncedValue(q.trim(), 250);
@@ -39,7 +39,7 @@ export function SearchPage() {
   const results = search.data?.results ?? [];
 
   return (
-    <>
+    <TrailPage here="Search" showCrumbs={false}>
       <section className="search-hero">
         <h1>Find a course or program</h1>
         <p className="subtle" style={{ margin: 0 }}>
@@ -87,7 +87,7 @@ export function SearchPage() {
           <ul className="results" style={{ opacity: search.isPlaceholderData ? 0.6 : 1 }}>
             {results.map((r) => (
               <li className="result" key={`${r.type}-${r.id}`}>
-                <Link to={`/${r.type === "course" ? "courses" : "programs"}/${r.id}`} state={{ from: location.search }}>
+                <DrillLink className="card-link" to={`/${r.type === "course" ? "courses" : "programs"}/${r.id}`}>
                   <span className="code">{r.code}</span>
                   <span className="name">{r.name}</span>
                   <span className="meta">
@@ -97,12 +97,12 @@ export function SearchPage() {
                     {r.status !== "Active" && <span className="badge warn">{r.status}</span>}
                     <span className="badge">{r.type === "course" ? "Course" : "Program"}</span>
                   </span>
-                </Link>
+                </DrillLink>
               </li>
             ))}
           </ul>
         )}
       </section>
-    </>
+    </TrailPage>
   );
 }

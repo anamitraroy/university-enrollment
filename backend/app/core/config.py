@@ -61,6 +61,56 @@ class Settings(BaseSettings):
     lms_backoff_base_s: float = 5.0
     lms_backoff_cap_s: float = 300.0
 
+    # Landing zone: Azure Blob Storage + Storage Queue (Azurite locally). Either a connection string,
+    # or account URLs with Microsoft Entra ID (DefaultAzureCredential: managed identity in Azure).
+    azure_storage_connection_string: str = ""
+    azure_storage_blob_url: str = ""          # e.g. https://<account>.blob.core.windows.net
+    azure_storage_queue_url: str = ""         # e.g. https://<account>.queue.core.windows.net
+    landing_container: str = "landing"
+    landing_queue: str = "landing-events"
+    ingest_send_events: bool = True           # the API sends the blob-created event itself (Azurite has no
+                                              # Event Grid); set false when Event Grid delivers it in Azure
+    ingest_max_upload_mb: int = 25
+    ingest_scan_interval_s: float = 300.0     # safety net: list the container for files no event announced
+    ingest_run_forecast: bool = True          # run a new forecast after each successful load
+    ingest_max_attempts: int = 5              # deliveries of one event before it is given up on
+
+    # Plain-language features: a chat model with tool calling. Off until a provider is set.
+    #   ollama  a local open-weights model served by Ollama (the Compose default; `make ai` starts it)
+    #   openai  any OpenAI-compatible chat-completions API (OpenAI, vLLM, LM Studio, Gemini's compatible endpoint)
+    #   azure   Azure OpenAI (the AZURE_OPENAI_* settings below)
+    llm_provider: str = ""
+    llm_base_url: str = ""                    # e.g. http://ollama:11434, or https://api.openai.com
+    llm_api_key: str = ""                     # not needed for Ollama
+    llm_model: str = ""                       # e.g. qwen2.5:7b
+    llm_timeout_s: float = 180.0              # a local model on a CPU can take a while
+    llm_temperature: float | None = 0.2       # low: answers should stick to the tool results (not sent to Azure)
+    azure_openai_endpoint: str = ""           # e.g. https://<resource>.openai.azure.com
+    azure_openai_api_key: str = ""
+    azure_openai_deployment: str = ""         # the model deployment name
+    azure_openai_api_version: str = "2024-10-21"
+    azure_openai_timeout_s: float = 60.0
+    assistant_max_tool_rounds: int = 6
+    assistant_time_budget_s: float = 300.0    # one question, all rounds (nginx waits 330 s)
+    assistant_questions_per_hour: int = 30    # per user
+
+    @property
+    def storage_configured(self) -> bool:
+        urls = bool(self.azure_storage_blob_url and self.azure_storage_queue_url)
+        return bool(self.azure_storage_connection_string) or urls
+
+    @property
+    def ai_configured(self) -> bool:
+        if self.llm_provider == "azure":
+            return bool(self.azure_openai_endpoint and self.azure_openai_api_key and self.azure_openai_deployment)
+        if self.llm_provider in ("ollama", "openai"):
+            return bool(self.llm_base_url and self.llm_model)
+        return False
+
+    @property
+    def llm_model_name(self) -> str:
+        return self.azure_openai_deployment if self.llm_provider == "azure" else self.llm_model
+
     @property
     def sqlalchemy_url(self) -> str:
         if self.database_url:

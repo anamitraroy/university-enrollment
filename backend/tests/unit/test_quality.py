@@ -95,3 +95,46 @@ def test_section_rules():
     assert codes["SECTION_OVER_CAPACITY"] == [10]          # 2 seats, capacity 1
     assert codes["INACTIVE_COURSE_SCHEDULED"] == [20]      # inactive course offered in Active term
     assert "DUPLICATE_SECTION_CODE" not in codes           # same code but different terms
+
+
+def test_a_waitlisted_or_dropped_attempt_next_to_a_seat_is_not_a_duplicate():
+    """Waitlisted in one section, then enrolled in another; or dropped and re-enrolled: normal."""
+    sections = pd.concat([_sections(), _sections().iloc[[0]].assign(section_id=pd.array([11], dtype="Int64"),
+                                                                    section_code="CS 100-02")], ignore_index=True)
+    rows = [_enrollment(1, 10, 1, status="Waitlisted", grade=None, score=None, student_id=7),
+            _enrollment(2, 11, 1, student_id=7),
+            _enrollment(3, 10, 1, status="Dropped", grade=None, score=None, student_id=8),
+            _enrollment(4, 11, 1, student_id=8),
+            _enrollment(5, 10, 1, status="Enrolled", grade=None, score=None, student_id=9),   # two seats: flagged
+            _enrollment(6, 11, 1, student_id=9)]
+    _, issues = check_enrollments(_frame(rows), sections, _terms())
+    assert sorted(_codes(issues).get("DUPLICATE_COURSE_IN_TERM", [])) == [5, 6]
+
+
+def test_cancelled_sections_are_left_out_of_section_rules():
+    courses = pd.DataFrame({"course_id": pd.array([100], dtype="Int64"),
+                            "status": pd.array(["Inactive"], dtype="string")})
+    sections = _sections().assign(status=pd.array(["Cancelled", "Cancelled"], dtype="string"))
+    enr = _frame([_enrollment(1, 10, 1), _enrollment(2, 10, 1, student_id=2)])
+    assert check_sections(sections, courses, _terms(), enr) == []
+    # a cancelled section's code reused by its replacement is not a duplicate
+    pair = pd.concat([_sections().iloc[[1]], _sections().iloc[[1]].assign(
+        section_id=pd.array([21], dtype="Int64"), status=pd.array(["Cancelled"], dtype="string"))],
+        ignore_index=True)
+    active = pd.DataFrame({"course_id": pd.array([100], dtype="Int64"), "status": pd.array(["Active"], dtype="string")})
+    assert "DUPLICATE_SECTION_CODE" not in _codes(check_sections(pair, active, _terms(), enr))
+
+
+def test_activity_shortly_before_or_after_the_term_is_not_flagged():
+    from app.etl.quality import ACTIVITY_GRACE_DAYS, check_activity
+
+    def event(aid, at):
+        return {"activity_id": aid, "student_id": 1, "section_id": 10, "event_at": pd.Timestamp(at, tz=UTC)}
+
+    activity = pd.DataFrame([event(1, "2025-08-20"), event(2, "2025-12-30"),       # within the grace period
+                             event(3, "2025-07-01"), event(4, "2026-03-01")])      # well outside
+    for c in ("activity_id", "student_id", "section_id"):
+        activity[c] = activity[c].astype("Int64")
+    enr = _frame([_enrollment(1, 10, 1, student_id=1)])
+    codes = _codes(check_activity(activity, _sections(), _terms(), enr))
+    assert ACTIVITY_GRACE_DAYS == 14 and codes["ACTIVITY_OUTSIDE_TERM"] == [3, 4]
