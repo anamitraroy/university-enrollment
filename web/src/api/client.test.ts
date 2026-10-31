@@ -55,8 +55,17 @@ describe("api client", () => {
   });
 
   it("keeps a generic message when the error body is not JSON", async () => {
+    stubFetch(new Response("<html>Internal error</html>", { status: 500 }));
+    await expect(api.terms()).rejects.toMatchObject({ status: 500, message: "Request failed (500)", code: null });
+  });
+
+  it("explains a proxy's non-JSON 502, 503 and 504", async () => {
     stubFetch(new Response("<html>Bad gateway</html>", { status: 502 }));
-    await expect(api.terms()).rejects.toMatchObject({ status: 502, message: "Request failed (502)", code: null });
+    await expect(api.terms()).rejects.toMatchObject({ status: 502, code: null,
+      message: "The API isn't reachable right now. Try again in a moment." });
+    stubFetch(new Response("<html>Gateway timeout</html>", { status: 504 }));
+    await expect(api.terms()).rejects.toMatchObject({ status: 504, code: null,
+      message: "The server took too long to answer. Try again in a moment." });
   });
 
   it("reports an unreachable server as status 0", async () => {

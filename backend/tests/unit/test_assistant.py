@@ -104,7 +104,7 @@ def test_readiness_checks_the_server_and_the_model(server):
     assert llm.unavailable_reason(ollama(url)) is None
     assert "not downloaded" in llm.unavailable_reason(ollama(url, llm_model="llama3.1:8b"))
     assert "not running" in llm.unavailable_reason(ollama("http://127.0.0.1:9"))
-    assert llm.unavailable_reason(Settings()) == "not configured"
+    assert llm.unavailable_reason(Settings(llm_provider="")) == "not configured"   # not Settings(): compose sets LLM_*
     assert llm.unavailable_reason(settings(url)) is None             # hosted providers aren't probed
 
 

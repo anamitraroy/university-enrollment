@@ -43,7 +43,8 @@ def store():
 def _settings():
     from app.core.config import Settings
 
-    return Settings(ingest_run_forecast=False, ingest_max_attempts=3)
+    # No LLM: compose sets LLM_* in the test container, and the tests mustn't call a running Ollama for summaries.
+    return Settings(ingest_run_forecast=False, ingest_max_attempts=3, llm_provider="")
 
 
 def _stub_loader(engine):

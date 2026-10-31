@@ -142,7 +142,7 @@ def test_api_requires_configuration(analyst_client, monkeypatch):
 def test_api_ask_and_history(analyst_client, configured, monkeypatch, conn):
     from app.assistant import ask as ask_module
 
-    monkeypatch.setattr(ask_module, "make_chat", lambda s: scripted(call("term_trends"), say("Steady.")))
+    monkeypatch.setattr(ask_module, "make_chat", lambda s, deadline=None: scripted(call("term_trends"), say("Steady.")))
     r = analyst_client.post("/api/v1/assistant/ask", json={"question": "How is enrollment trending?"})
     assert r.status_code == 200, r.text
     assert r.json()["answer"] == "Steady." and r.json()["tools"][0]["name"] == "term_trends"
@@ -154,6 +154,6 @@ def test_api_rate_limit(analyst_client, configured, monkeypatch, conn):
     from app.assistant import ask as ask_module
 
     monkeypatch.setattr(configured, "assistant_questions_per_hour", 0)
-    monkeypatch.setattr(ask_module, "make_chat", lambda s: scripted(say("never")))
+    monkeypatch.setattr(ask_module, "make_chat", lambda s, deadline=None: scripted(say("never")))
     r = analyst_client.post("/api/v1/assistant/ask", json={"question": "One more?"})
     assert r.status_code == 429 and r.json()["error"]["code"] == "assistant_rate_limited"
