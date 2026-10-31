@@ -66,11 +66,12 @@ def load_detail(conn: Connection, batch_id: int) -> dict[str, Any]:
     tables = [{"table": name, "label": LABELS.get(name, name), **{k: t.get(k) for k in keys}}
               for name, t in stats.items()]
     rules = conn.execute(text("""
-        SELECT rule_code, action, entity, count(*)::int AS findings,
+        SELECT rule_code, action, severity, entity, count(*)::int AS findings,
                count(*) FILTER (WHERE details ? 'from_load_batch')::int AS carried_over
         FROM etl.dq_issue WHERE load_batch_id = :b
-        GROUP BY 1, 2, 3
-        ORDER BY array_position(ARRAY['rejected', 'corrected', 'flagged'], action), findings DESC, rule_code"""),
+        GROUP BY 1, 2, 3, 4
+        ORDER BY array_position(ARRAY['rejected', 'corrected', 'flagged'], action), severity = 'info',
+                 findings DESC, rule_code"""),
                          {"b": batch_id}).mappings().all()
     return {"batch": _batch_row(row), "tables": tables,
             "rules": [{**dict(r), "description": RULE_DESCRIPTIONS.get(r["rule_code"], "")} for r in rules]}
@@ -105,7 +106,7 @@ def data_quality_summary(conn: Connection) -> list[dict[str, Any]]:
     rows = conn.execute(text(f"""
         SELECT rule_code, action, severity, entity, count(*)::int AS findings
         FROM etl.dq_issue WHERE load_batch_id = {_LATEST_BATCH}
-        GROUP BY 1, 2, 3, 4 ORDER BY findings DESC, rule_code""")).mappings().all()
+        GROUP BY 1, 2, 3, 4 ORDER BY severity = 'info', findings DESC, rule_code""")).mappings().all()
     return [{**dict(r), "description": RULE_DESCRIPTIONS.get(r["rule_code"], "")} for r in rows]
 
 
@@ -190,6 +191,7 @@ def snapshot(conn: Connection) -> dict[str, Any]:
         "data_quality": {
             "rejected": sum(r["findings"] for r in dq if r["action"] == "rejected"),
             "flagged": sum(r["findings"] for r in dq if r["action"] == "flagged"),
+            "for_review": sum(r["findings"] for r in dq if r["severity"] == "info"),   # part of flagged
             "corrected": sum(r["findings"] for r in dq if r["action"] == "corrected"),
             "rules": dq,
         },

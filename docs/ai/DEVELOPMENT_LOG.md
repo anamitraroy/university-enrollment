@@ -397,7 +397,7 @@ Not re-checked: the dated records (PROGRESS.md and the earlier phases of this lo
 - **Landing zone** (`app/ingest/`, migration `0007`): a `LandingStore` interface with an Azure SDK implementation (connection string or managed identity) and an in-memory one for tests; Event Grid *BlobCreated* messages (and CloudEvents) parsed and filtered to `incoming/*.xlsx`; the `ingest` service (queue, then a scan every 5 minutes); `etl.ingestions` keyed by blob name and ETag with a claim, duplicate detection by SHA-256, archive to `processed/` or `failed/`, retries and giving up after 5; a forecast and summaries after each load. `app/etl/run.py` gained `load_file()`, shared by `make etl` and the service. Upload API (`POST /ingestions`, admin) with extension, signature and size checks and audited uploads; Azurite in Compose.
 - **Assistant** (`app/assistant/`): an Azure OpenAI REST client (standard library, one retry on 429/5xx, no sampling parameters); 9 read-only, aggregated tools; the tool loop (6 rounds), budget (30 an hour per user) and `ai.interactions` record; summaries from facts computed in SQL, stored on the forecast run and load batch. Endpoints for asking, history and summaries; 503 when not configured.
 - **Frontend:** an **Ask** page (answers with their tools linked to pages, history, example questions), *In plain English* on the Forecast page, the load summary and **Data uploads** on the Ops page, all hidden or explained when not configured.
-- **Monitoring:** four metrics, three alerts (`IngestionFailed`, `IngestionStuck`, `AssistantFailing`), a dashboard row (30 panels).
+- **Monitoring:** four metrics, three alerts (`IngestionFailed`, `IngestionStuck`, `AssistantFailing`), a dashboard row (the dashboard now has 25 panels in five rows).
 - **Tests:** 18 unit, 18 database and 6 frontend tests (see [`OVERVIEW.md`](../OVERVIEW.md#11-testing-approach)).
 
 **How the AI checked it before delivery:**
@@ -480,6 +480,33 @@ Corrections it made to its own work: items 47 to 50 in [`CHANGES_AFTER_REVIEW.md
 - `/features` reports the provider and why the model isn't ready; the Ask page and the summaries say how to start it; the ingest service skips summaries while it isn't ready. Wording in the alert, dashboard and metric help is provider-neutral.
 
 **How the AI checked it:** the client against a local stand-in server for each provider's request shape, the readiness check (server up, model present, server down), a missing model's 404, retries and errors; the assistant's database tests with a scripted model; ruff, mypy, the TypeScript compiler, the dashboard check. **Not verifiable here:** pulling the image and the model, and the quality of the local model's answers; the first real answers come from `make ai`.
+
+## Phase 20: reviewer guide, the model warm-up, wording and stale tests
+
+- A reviewer setup guide (a shared doc): prerequisites, accepting the repository invitation, clone, `.env`, `make up`, the URLs, signing in, the optional services, the checks, troubleshooting, clean-up.
+- `make ai`'s warm-up hung: `ollama run` without a terminal reads its input to the end before sending the prompt. It now reads `/dev/null`, and a failed warm-up is a hint, not an error (8q).
+- The Ask page says where answers come from (the enrollment database behind the pages, read-only, no student details) and lists the nine lookups (8r).
+- Stale tests: a bare `Settings()` picks up Compose's `LLM_*`; a fake `make_chat` without the deadline; the landing-zone tests could call a running Ollama; a client test written before the readable 502/504 messages (8s, 8t).
+
+**How the AI checked it:** the `ai` target's command with a dry run; the assistant unit and database tests with Compose-like settings.
+
+## Phase 21: search totals, a program's courses, 20 more data-quality rules
+
+- Search: every match counted per type by the same rule as the list, and the catalog's size; shown under the search box, on each tab and above the results (8u, 8w).
+- `GET /api/v1/programs/{id}/courses` and a *Courses* section on the program page, drilling into the course with the program in the breadcrumb (8x).
+- Data quality: a third severity, `info` (*for review*, migration `0009`), counted apart on the Operations page and listed last. Rules on who takes a course (another college; another level of study) (8v), and 17 rules from a check of the data for contradictions: enrollments against their term, student and history; sections against rooms and instructors; students against their program and courses; activity against its enrollment (8y). 37 rules in all.
+
+**How the AI checked it:** about 40 candidate inconsistencies in SQL against the loaded workbook first, keeping only those that occur and refining the ones with innocent explanations (the data's first year, registration timing, asynchronous sections); every rule's count on the real workbook matched the SQL; migration 0009 up, down and up; a full load through the real loader into the local Postgres, the Operations summary, and Excel exports of a section, a student (masked) and an activity rule; the program courses query against the local data, with seats adding up to the program's enrollments; ruff, mypy and the TypeScript check; the search-summary tests. The component and browser tests (search counts, program courses) couldn't run in the AI's sandbox (no npm registry, no browser) and run in `make web-test` and `make e2e`.
+
+## Phase 22: a section's findings, downloadable
+
+- A section's data-quality findings export as .xlsx, per rule or all at once, from the section page; the page and the export share one filter (the section, its enrollments, its activity). *For review* findings are marked there too (8z).
+
+**How the AI checked it:** the export against the local Postgres for the section with the most findings (112 findings over three sheets, the per-rule counts equal to the page's), one rule alone, and 404s for an unknown section and rule; ruff, mypy, the API types check and the TypeScript check.
+
+## Phase 23: documentation audit
+
+Every `.md` file checked against the code: rule counts and severities from `quality.py`, alerts and dashboard panels from `ops/`, migrations, the assistant's tools, the CI jobs from the workflow, test counts per file, and every relative link and anchor (all resolve). Fixed: the business-rule count in DECISIONS (17 → 37), for-review counts, the migration and panel counts, the CI description in TESTING.md, a CPU answer time that disagreed with the runbook, a limitation that said real model answers were never checked, and a status label (*Completed*, not "succeeded"). Added: data quality and a program's courses to the README's feature list, the shared exporter as a decision, the derived program courses and the rules' fixed thresholds as limitations. Corrections of the AI's own earlier text are items 51–53 in [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md).
 
 ---
 

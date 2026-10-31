@@ -27,6 +27,20 @@ def test_search_type_filter(client):
     assert results and {r["type"] for r in results} == {"program"}
 
 
+def test_search_totals_count_every_match_beyond_the_limit(client):
+    one = client.get("/api/v1/search", params={"type": "program", "limit": 1}).json()
+    programs = client.get("/api/v1/search", params={"type": "program", "limit": 50}).json()["results"]
+    assert len(one["results"]) == 1 and len(programs) < 50                      # the workbook has fewer than 50
+    assert one["totals"]["program"] == len(programs)                            # every one, past the limit of 1
+    assert one["totals"]["course"] > 50                                         # whatever the type filter
+    assert one["catalog"] == one["totals"]                                      # an empty query is the catalog
+
+    body = client.get("/api/v1/search", params={"q": "data", "limit": 50}).json()
+    listed = {t: sum(r["type"] == t for r in body["results"]) for t in ("course", "program")}
+    assert len(body["results"]) < 50 and body["totals"] == listed               # same matching rule as the list
+    assert body["catalog"] == one["catalog"]                                    # whatever the query
+
+
 def test_course_history_covers_every_term(client):
     terms = client.get("/api/v1/terms").json()
     history = client.get("/api/v1/courses/1/enrollment").json()["terms"]
@@ -48,6 +62,22 @@ def test_program_detail_and_history(client):
     program = client.get("/api/v1/programs/1").json()
     assert program["department"]["department_code"] and sum(program["students_by_status"].values()) > 0
     assert len(client.get("/api/v1/programs/1/enrollment").json()["terms"]) == 6
+
+
+def test_program_courses_are_its_departments_and_the_ones_its_students_take(client):
+    program = client.get("/api/v1/programs/1").json()
+    body = client.get("/api/v1/programs/1/courses").json()
+    courses = body["courses"]
+    assert body["department_name"] == program["department"]["department_name"]
+    own = [c for c in courses if c["in_department"]]
+    assert own and all(c["department_name"] == body["department_name"] for c in own)
+    assert courses[:len(own)] == own                                       # the department's own first
+    assert all(c["students"] > 0 for c in courses if not c["in_department"])   # others only if taken
+    assert all(c["students_now"] <= c["students"] for c in courses)
+    # the students add up to the program's enrollments, course by course
+    total_seats = sum(t["seats_taken"] for t in client.get("/api/v1/programs/1/enrollment").json()["terms"])
+    assert sum(c["seats_taken"] for c in courses) == total_seats
+    assert client.get("/api/v1/programs/999999/courses").status_code == 404
 
 
 def test_unknown_course_is_404(client):

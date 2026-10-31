@@ -48,9 +48,16 @@ class SearchResult(Schema):
     score: float
 
 
+class SearchTotals(Schema):
+    course: int             # courses matching the query (every course for an empty query)
+    program: int
+
+
 class SearchResponse(Schema):
     query: str
     results: list[SearchResult]
+    totals: SearchTotals    # all matches per type, beyond the limit and the type filter
+    catalog: SearchTotals   # every course and program, whatever the query
 
 
 class CourseDetail(Schema):
@@ -140,6 +147,27 @@ class ProgramEnrollment(Schema):
     terms: list[ProgramTermEnrollment]
 
 
+class ProgramCourse(Schema):
+    course_id: int
+    code: str
+    course_title: str
+    course_level: str
+    credits: int
+    status: str
+    department_name: str
+    in_department: bool        # a course of the program's own department
+    students: int              # the program's students who took it (seat or waitlist), in any term
+    seats_taken: int           # their seats (Enrolled or Completed), in any term
+    students_now: int          # the program's students in it in the current term
+
+
+class ProgramCourses(Schema):
+    program_id: int
+    department_name: str
+    current_term_name: str | None
+    courses: list[ProgramCourse]
+
+
 class Health(Schema):
     status: Literal["ok"]
 
@@ -176,6 +204,7 @@ class QualityFinding(Schema):
     rule_code: str
     entity: str
     action: str
+    severity: Literal["error", "warning", "info"]   # info: for review, not an error
     message: str
     n: int
 
@@ -458,7 +487,7 @@ class LoadBatch(Schema):
 class QualityRule(Schema):
     rule_code: str
     action: Literal["rejected", "flagged", "corrected"]
-    severity: str
+    severity: Literal["error", "warning", "info"]   # info: for review, not an error
     entity: str
     findings: int
     description: str
@@ -479,6 +508,7 @@ class LoadTableStats(Schema):
 class LoadRuleCount(Schema):
     rule_code: str
     action: str
+    severity: Literal["error", "warning", "info"]   # info: for review, not an error
     entity: str
     findings: int
     carried_over: int = Field(description="Rejections carried over from an earlier load of other data")
@@ -524,7 +554,8 @@ class OpsEtl(Schema):
 
 class OpsDataQuality(Schema):
     rejected: int
-    flagged: int
+    flagged: int            # includes for_review
+    for_review: int         # flagged for review (severity info): who takes a course, not a value that looks wrong
     corrected: int
     rules: list[QualityRule]
 

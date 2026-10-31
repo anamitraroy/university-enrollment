@@ -6,7 +6,7 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 
 ## Standing instructions (applied to every response)
 
-> When asked to write or debug code, you will be an expert in whatever architecture or language you're being asked to write in. Think carefully about the given requirements and assess whether you're meeting them, and output efficient and robust code that meet the requirements. Give instructions on how to run the code only if asked, do not create readme files and similar helper files unless asked specifically.
+> When asked to write code, you will be an expert in whatever architecture or language you're being asked to write in. Think carefully about the given requirements and assess whether you're meeting them, and output efficient and robust code that meet the requirements. Give instructions on how to run the code only if asked, do not create readme files and such unless asked specifically.
 
 **Effect:** the AI checked its work against the requirements before delivering it, and added no README or extra documentation that I hadn't asked for. This file exists because I asked for it.
 
@@ -38,7 +38,7 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 ## 2. Running it locally
 
 **Prompt 4**
-> Give me the steps to build and run this on my machine? And should I make it a git repo at the end or right now?
+> How do I build and run this on my machine? And should I make it a git repo at the end or right now?
 
 *Result:* setup and run steps; advice to start git immediately so the history shows how the work progressed.
 
@@ -52,7 +52,7 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 *Result:* three fixes, recorded in [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md) (items 1–3).
 
 **Prompt 8**
-> What are the steps to set up a git repo for this? Make sure that passwords, API keys and other authentication information is not committed publicly.
+> how to set up a git for this?
 
 *Result:* git and GitHub setup steps (private repo, authentication, keeping `.env` out).
 
@@ -61,7 +61,7 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 ## 3. Day 1 afternoon build
 
 **Prompt 9**
-> Okay, I've created the github repo and pushed everything. What's the next step? 
+> Okay, I've created the github repo and pushed everything. What's next
 
 *Result:* migration 0002 (analytics views), the FastAPI service (search, course and program history, sections, health and readiness), and the React app (search, course and program pages).
 
@@ -255,3 +255,87 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 
 *Result:* README › Quick start › *Optional services* (the LLM, monitoring, the browser test and the load test: how to start and stop each, and what it gives).
 
+**Prompt 44**
+> Give me the steps I should share with a reviewer for them to be able to run this code? They want a private git repository link, which I have.
+
+*Result:* a reviewer setup guide (a shared document) and short steps to paste: accept the invitation, clone, `cp .env.example .env`, `make up`, sign in, the optional services and the checks.
+
+**Prompt 45**
+> The ollama model is not loading. It gets stuck when I do make ai. I tried it with both 3b and 7b. Before I made the last changes after fixing the timeout issue, the 7b one loaded fine, didn't get stuck.
+
+*Result:* [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md), item 8q.
+
+**Prompt 46**
+> Now it worked. Where does the LLM fetch the data from? The ask a question page says This app's own figures, which is vague. Update that wording in the app.
+
+*Result:* the answer in the conversation; item 8r.
+
+**Prompt 47**
+> I'm getting this error in make test, I'm using LLM_PROVIDER=ollama LLM_MODEL=qwen2.5:3b [test_readiness_checks_the_server_and_the_model; test_api_ask_and_history]
+
+*Result:* item 8s.
+
+**Prompt 48**
+> do these tests need the llm container to be running?
+
+*Result:* no; the check found landing-zone tests that would have called a running Ollama for load summaries, now fixed (item 8s).
+
+**Prompt 49**
+> make test and test-db ran fine. Got this error in web-test [keeps a generic message when the error body is not JSON]
+
+*Result:* item 8t.
+
+**Prompt 50**
+> Give me a few points to write in the review notes section.
+
+*Result:* suggested points for section C of [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md), for me to edit.
+
+**Prompt 51**
+> yes, give me a line for the SQL too
+
+*Result:* a line with placeholders, and queries to check the Operations figures by hand.
+
+**Prompt 52**
+> Give me a few course or program wise sqls that I can check from postgres
+
+*Result:* six queries (a course by term, its sections, its forecast; a program's students and its enrollments by term; a department's courses), run against the local database and matched with the course page's view.
+
+**Prompt 53**
+> The courses and programs pages in the search page does not show the total number of courses or programs. Add them.
+
+*Result:* item 8u.
+
+**Prompt 54**
+> Some courses have students from colleges different from the college that offers the program the course is a part of e.g. a student from a department in health sciences is taking a computer science course. Flag those, have a way to export. Also flag undergrad students in grad courses, and vice versa.
+
+*Result:* item 8v.
+
+**Prompt 55**
+> are there any other logical fallacies in the data that you can identify which are not already found in the existing quality rules?
+
+*Result:* about 40 checks run in SQL; the inconsistencies that occur, with counts, and which could be legitimate.
+
+**Prompt 56**
+> Do all of them except the Missing delivery attempts. Also, I still don't see the counts of courses or programs in the search page. Add those too, and also do the following: On clicking a program in the search page, after drilling down, list the courses associated to the page. Clicking a course from the list should drill down on the course as usual. Make sure all .md files are updated accordingly.
+
+*Result:* items 8w, 8x and 8y; every `.md` file updated.
+
+**Prompt 57**
+> does make etl need to be executed for the first run for the reviewer?
+
+*Result:* no: `make up` migrates, loads and forecasts; `make etl` is only for a database loaded by an older version.
+
+**Prompt 58**
+> create an md file detailing the tests and put it in the docs
+
+*Result:* [`TESTING.md`](../TESTING.md): every suite file by file, how to run it, what it needs and does to the database, CI, test doubles, manual checks and troubleshooting; linked from the README, OVERVIEW and DECISIONS.
+
+**Prompt 59**
+> when i drill down into a section, I see the different flagged data in data quality, but there's no way to download the relevant records
+
+*Result:* item 8z.
+
+**Prompt 60**
+> update all .md files so that all information is in line and updated
+
+*Result:* an audit of every `.md` file against the code ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 23; corrections in [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md), items 51–53).

@@ -90,6 +90,22 @@ test.describe.serial("Enrollment Insights smoke test", () => {
     await expect(roster.getByText(/•••/)).toHaveCount(0);
   });
 
+  test("search shows counts; a program lists its courses, which drill into the course", async ({ browser, page }) => {
+    await signedIn(browser, page, ADMIN);
+    await expect(page.getByText(/^The catalog has \d+ courses and \d+ programs\.$/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Programs \d+$/ })).toBeVisible();
+
+    await page.getByLabel("Search courses and programs").fill("BS Computer Science");
+    await page.getByRole("link", { name: /BS Computer Science/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "BS Computer Science" })).toBeVisible();
+    const own = page.getByRole("table", { name: "Computer Science courses" });
+    await expect(own).toBeVisible();
+    await own.getByRole("link", { name: /CS 110.*Algorithms/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Algorithms" })).toBeVisible();
+    const crumbs = page.getByRole("navigation", { name: "Breadcrumb" });
+    await expect(crumbs.getByRole("link", { name: "BS Computer Science" })).toBeVisible();
+  });
+
   test("trends and ops pages render", async ({ browser, page }) => {
     await signedIn(browser, page, ADMIN);
     await nav(page).getByRole("link", { name: "Trends" }).click();

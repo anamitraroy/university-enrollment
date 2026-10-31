@@ -5,6 +5,7 @@ import { api } from "../api/client";
 import type { SearchType } from "../api/types";
 import { EmptyState, ErrorState, LoadingBlock } from "../components/States";
 import { DrillLink, TrailPage } from "../components/Trail";
+import { catalogLine, searchSummary, totalFor } from "../lib/searchSummary";
 import { useDebouncedValue } from "../lib/useDebouncedValue";
 
 const TYPES: { value: SearchType; label: string }[] = [
@@ -37,6 +38,8 @@ export function SearchPage() {
   };
 
   const results = search.data?.results ?? [];
+  const totals = search.data?.totals;       // undefined only from an older API: the page then shows no counts
+  const catalog = search.data?.catalog;
 
   return (
     <TrailPage here="Search" showCrumbs={false}>
@@ -45,6 +48,7 @@ export function SearchPage() {
         <p className="subtle" style={{ margin: 0 }}>
           See current and past enrollment, drill into sections, and spot trends. Typos are fine.
         </p>
+        {catalog && <p className="catalog-count" style={{ margin: 0 }}>{catalogLine(catalog)}</p>}
         <div className="search-box" role="search">
           <label htmlFor="q" className="visually-hidden">Search courses and programs</label>
           <input
@@ -61,6 +65,7 @@ export function SearchPage() {
             {TYPES.map((t) => (
               <button key={t.value} type="button" aria-pressed={type === t.value} onClick={() => update({ type: t.value })}>
                 {t.label}
+                {totals && <>{" "}<span className="count-pill">{totalFor(totals, t.value).toLocaleString("en-US")}</span></>}
               </button>
             ))}
           </div>
@@ -69,10 +74,8 @@ export function SearchPage() {
 
       <section className="section" aria-live="polite" aria-busy={search.isFetching}>
         <div className="muted">
-          {search.isSuccess &&
-            (debouncedQ
-              ? `${results.length} result${results.length === 1 ? "" : "s"} for “${debouncedQ}”`
-              : "Browse the catalog, or start typing to search")}
+          {search.isSuccess && (totals ? searchSummary(debouncedQ, type, totals, results.length)
+            : `${results.length} result${results.length === 1 ? "" : "s"}`)}
         </div>
 
         {search.isPending && <LoadingBlock label="Searching" rows={5} />}

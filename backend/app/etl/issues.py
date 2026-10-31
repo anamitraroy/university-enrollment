@@ -5,7 +5,7 @@ from typing import Any, Literal, cast
 import numpy as np
 import pandas as pd
 
-Severity = Literal["error", "warning"]
+Severity = Literal["error", "warning", "info"]   # info: flagged for review, not an error
 Action = Literal["rejected", "flagged", "corrected"]
 
 

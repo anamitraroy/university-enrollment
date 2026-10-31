@@ -39,6 +39,12 @@ Two kinds of change are recorded here:
 | 8r | The Ask page said the LLM answers from "this app's own figures", which doesn't say where they come from | Vague wording | It says the answers come from the enrollment database behind the pages (the latest loaded data and the latest forecast run), read-only, with no student details and no outside knowledge for figures; *What it can look up* lists the nine lookups. OVERVIEW.md says the same |
 | 8s | `make test`: `unavailable_reason(Settings())` was `None`, not "not configured"; `make test-db`: the Ask API test failed | Two stale tests. Compose sets `LLM_*` in the test container, so a bare `Settings()` is configured there (the AI's sandbox has no such variables). The Ask API test replaced `make_chat` with a one-argument stand-in, but since 8p the Ask code passes a deadline | The unit test builds explicitly unconfigured settings; the stand-ins accept the deadline. The landing-zone tests' settings turn the LLM off too: with Ollama running they would otherwise have asked it for load summaries |
 | 8t | `make web-test`: a non-JSON 502 showed "The API isn't reachable right now...", not "Request failed (502)" | The test predates 8p, which gave a proxy's non-JSON 502/503/504 a readable message | The test checks the generic message on a non-JSON 500, and the readable messages on 502 and 504 |
+| 8u | The Search page's Courses and Programs tabs didn't say how many there are | The search API returned only the listed results (at most 30 on the page), with no total | The API also returns `totals`: every course and program matching the query by the same rule, beyond the limit and the type filter. Each tab shows its count, and the line above the results gives the totals and says when only the closest or first ones are listed |
+| 8v | Asked for: flag students taking a course in another college (e.g. a Health Sciences student in a Computer Science course), and undergraduates in graduate courses and vice versa, with a way to export them | Not covered by any rule | Three rules on seats and waitlist places: `CROSS_COLLEGE_ENROLLMENT` (3,411), `UNDERGRADUATE_IN_GRADUATE_COURSE` (726), `GRADUATE_IN_UNDERGRADUATE_COURSE` (1,625). They are "for review" (new severity `info`, migration 0009), counted apart from the other flags on the Operations page and listed last; each has the rule expander and **Download .xlsx** (the student's program and college, the course and its college, the status, then the enrollment record) |
+| 8w | After 8u, I still didn't see the counts of courses and programs on the Search page | The counts were small grey numbers inside the tab buttons, easy to miss; and the page would have failed outright had the API not sent totals | The catalog's size is a line of its own under the search box ("The catalog has 80 courses and 16 programs"), every tab has a count pill, the totals line stays above the results, and the page still lists results from an API without totals. The API also returns `catalog` (every course and program, whatever the query). A component test and the browser test check what is shown |
+| 8x | Asked for: a program's page should list its courses, each drilling into the course | The data has no curriculum table, so nothing linked programs to courses | `GET /api/v1/programs/{id}/courses`: the department's courses first, then every other course the program's students took (seat or waitlist, any term), with the program's students, their seats, and this term's students for each. The program page lists them (others behind a toggle); each links to the course page, and the breadcrumb keeps the program. The seats add up to the program's term-by-term enrollments (tested) |
+| 8y | Asked for: add the inconsistencies the AI found in the data as rules (all but the missing delivery attempts) | The rules checked single values, not records against their context | 17 rules: `ENROLLED_IN_CLOSED_TERM` 1,015 · `ENROLLED_BEFORE_ENTRY_YEAR` 700 · `STUDENT_STATUS_CONFLICT` 69 · `REPEAT_WITHOUT_EARLIER_ATTEMPT` 519 · `REGULAR_AFTER_COMPLETION` 58 · `STUDENT_DOUBLE_BOOKED` 398 · `ENROLLED_LONG_BEFORE_TERM` 1,986 · `ROOM_DOUBLE_BOOKED` 59 · `INSTRUCTOR_DOUBLE_BOOKED` 34 · `ASYNC_PATTERN_ON_IN_PERSON_SECTION` 27 · `GRADUATED_BELOW_REQUIRED_CREDITS` 64 · `CREDITS_BELOW_COMPLETED_COURSES` 55 · `ABSENT_WITH_DURATION` 386 · `ACTIVITY_BEFORE_ENROLLMENT` 1,213; for review: `WAITLISTED_WITH_FREE_SEATS` 80 · `ACTIVITY_WHILE_WAITLISTED` 453 · `PART_TIME_OVERLOAD` 10. Each has the expander and the Excel export |
+| 8z | A section's drill-down listed its data-quality findings, but there was no way to download the records behind them | The Excel export only worked per rule across the whole load, or per load | `GET /api/v1/sections/{id}/data-quality/export` (optionally `?rule=`): the same findings the page counts (on the section, its enrollments and its activity), one sheet per kind of record, masked for analysts and audited for admins; **Download .xlsx** on each rule and **Download all (.xlsx)** on the section page, which now also marks *for review* findings. The page and the export share one SQL filter, and a test checks their counts match |
 
 ## B. Self-corrections before delivery
 
@@ -86,9 +92,47 @@ Two kinds of change are recorded here:
 | 48 | nginx's default request-body limit (1 MB) sat in front of the upload API's 25 MB limit | Never noticed because the bundled workbook is 0.8 MB; a larger file would have failed with nginx's bare 413 page | A dedicated `location = /api/v1/ingestions` with `client_max_body_size 30m`; other routes keep the default |
 | 49 | Dates in a CSV of several rows were rejected wholesale when the rows used different formats | pandas infers one format from the first value; found when the first test CSV mixed values read from the database with typed ones | Dates and timestamps are parsed value by value (`format="mixed"`, timestamps to UTC); the workbook's results are unchanged (unit tests) |
 | 50 | Files loaded in order could be blocked for good by a waiting row whose blob was deleted and whose event was lost | Found while designing the order rule; such a row is never revisited by an event or by the scan's blob listing | The scan fails waiting rows whose blob no longer exists; a test covers it. The database tests also clear their own leftover rows before each test, since one left waiting by an interrupted run would hold the next run's files. |
+| 51 | Two counts the AI wrote while documenting the new rules were wrong: "seven" rules for review (there are six) and "6 of them for review" among the 17 new rules (three) | Counted by hand from the conversation instead of from the code | Found by counting the rules in `quality.py` during the documentation audit; corrected in OVERVIEW, PROGRESS and AI_USAGE |
+| 52 | The first draft of TESTING.md said the end-to-end and load tests don't run in CI, and that CI runs on every push | Written from memory of an earlier CI layout | Checked against `.github/workflows/ci.yml`: a fourth job runs `make e2e` and a short load test, on pushes to `main` and pull requests; TESTING.md corrected |
+| 53 | The overview said the dashboard has 30 panels and the stack 8 migrations | 30 counted the five row headers as panels; the migration count wasn't updated with 0009 | 25 panels in five rows; 9 migrations |
 
 ## C. My own review notes
 
-*(Add notes from your own review of the code: anything you changed, questioned or rewrote yourself, and anything you checked by hand.)*
+- **I ran every check myself after each round of changes:** `make lint`, `make test`, `make test-db`, `make web-test`, and `make e2e` where relevant. I didn't rely on the AI's own verification. Many failures I found (8i–8k, 8m, 8n, 8s, 8t) were in code the AI couldn't run in its sandbox: anything needing FastAPI, the real type stubs, the npm packages or the Compose environment. I learned to read its "verified" as covering only what it could actually run.
 
-- 
+- **I questioned results that looked wrong, not just errors.** The Operations page showed 13,473 of 14,360 records flagged. That made me review the data-quality rules. I supplied the domain rule myself: a student waitlisted in one section and then enrolled in another is normal registration, not a duplicate. I asked for every rule to be checked for the same kind of mistake (8l).
+
+- **I extended the data-quality checks with domain knowledge.**
+  - I asked for flags on students taking courses outside their program's college, and on undergraduates in graduate courses and the reverse (8v).
+  - I then asked the AI to look for any other contradictions in the data. From what it found, I decided which became rules. I left out the "missing delivery attempts" finding: it reflects how the dataset records history, not an error in a record (8y).
+  - I asked for every rule's records to be downloadable, including per section (8z).
+
+- **I made the architecture calls where the AI's default didn't fit.**
+  - I replaced the plan's JWT with two seeded users with real database-backed accounts (8).
+  - I asked for uploads of one data type, not only whole workbooks, with versioning kept correct.
+  - Azure OpenAI isn't available to me, so I chose a local model served by Ollama. Data stays on the server, at the cost of slower answers on a CPU.
+
+- **I tested features by hand, not only through the suites.**
+  - Using the Forecast summary and the Ask page is how I found the 504 timeouts (8p).
+  - Running `make ai` is how I found the model warm-up hanging after that fix (8q).
+  - Looking at the Search page is how I noticed, twice, that the course and program counts weren't visible (8u, 8w).
+  - Drilling into a section is how I noticed its findings couldn't be downloaded (8z).
+
+- **I reviewed the UI from a user's point of view.**
+  - Labels: "Ops" became "Operations", and a load's "succeeded" became "Completed".
+  - Navigation: links that are obviously clickable, breadcrumbs during drill-down, and long logs shown 20 at a time with load more and load all.
+  - New views I asked for:
+    - department trends course by course, with a two-year same-term comparison;
+    - a load's rejected records, with the reasons;
+    - a program's courses, drilling into each course.
+  - Wording: I had vague text ("this app's own figures") replaced with exactly where the Ask page's answers come from (8r).
+
+- **I kept secrets out of what gets delivered.** I caught `.env` inside a delivered zip (4) and made it a standing rule that packages never contain it. Only `.env.example` is in the repository.
+
+- **I checked that the tests don't depend on optional services.** I asked whether the tests need the LLM container. That question turned up tests that would have called a running Ollama; they now turn the LLM off (8s).
+
+- **I asked for the reasoning, not only the code.** For example: how uploads handle sheet names, how the dataset's activity and integration events are used, how the Ask feature gets its data, and whether a reviewer needs `make etl`. Where an explanation exposed a gap, I had the code or the docs fixed.
+
+- **I kept the documentation in line with the system.**
+  - I asked for a testing document (`docs/TESTING.md`) and a reviewer setup guide.
+  - I asked for a full audit of every `.md` file against the code. The audit found and fixed stale counts, a wrong CI description and contradictions between documents (items 51–53).

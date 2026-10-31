@@ -2,15 +2,16 @@
 
 An end-to-end application over a synthetic university dataset. A university user can:
 
-1. **search** courses and programs (tolerates typos)
-2. **view** current and historical enrollment
+1. **search** courses and programs (tolerates typos), with the catalog's size and match counts
+2. **view** current and historical enrollment, and the courses each program's students take
 3. **drill into** individual sections
 4. **spot trends** by term, department and course, each compared with the same term a year earlier and with its two-year average
 5. **forecast** next-term course demand, with a backtest that shows how accurate it is
 6. **publish** the forecast to an external student information system (SIS), with reliable retries
 7. **see new student activity** as it happens, pulled from an external learning management system (LMS)
 8. **upload new data** (admins): a full workbook, or one kind of data (enrollments, students, sections, …) as CSV or XLSX. It lands in Azure Blob Storage and is validated, loaded and forecast in the background, in the order received, each load a new version
-9. **ask questions in plain English** and read plain-English briefings of each forecast and data load (an LLM, a large language model: by default an open-weights model running locally with Ollama)
+9. **review data quality**: 37 rules flag records that contradict each other (and a few worth a look), shown per load and per section, every rule's records downloadable as Excel
+10. **ask questions in plain English** and read plain-English briefings of each forecast and data load (an LLM, a large language model: by default an open-weights model running locally with Ollama)
 
 The whole flow is covered: source data → validated, idempotent loading → PostgreSQL → FastAPI → React. Around it: authentication and roles, observability, tests and CI.
 
@@ -20,6 +21,7 @@ The whole flow is covered: source data → validated, idempotent loading → Pos
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture, data model (ER), request and integration flows (diagrams) |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Design decisions and trade-offs; scalability, security, monitoring, testing |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operating and troubleshooting: health checks, tracing a request, recovery |
+| [docs/TESTING.md](docs/TESTING.md) | Every test suite: what each file covers, how to run it, what it needs, CI, test doubles, and what is checked by hand |
 | [AI_USAGE.md](AI_USAGE.md) | How AI assistance was used, prompts, and what changed after review |
 
 ---
@@ -78,7 +80,7 @@ The landing zone (Azurite) and its ingest service are part of `make up`; nothing
 | `make etl` | Load the workbook again. Idempotent: an unchanged file inserts and updates nothing (each run is still recorded as a new batch, with its own raw copy and findings). `make etl FILE=data/new.csv TYPE=enrollments` loads one data type from a file in `data/`. |
 | `make etl-dry` | Validate the workbook and report findings without touching the database; with `FILE=… TYPE=…`, a file of one data type, checked against the stored data |
 | `make forecast` | Run a new forecast for the next open term |
-| `make test` / `make test-db` | Unit tests (no database) / database tests against the running stack |
+| `make test` / `make test-db` | Unit tests (no database) / database tests against the running stack. What every suite covers: [docs/TESTING.md](docs/TESTING.md) |
 | `make e2e` | Browser smoke test (Playwright, in Docker) of the demo path against the running stack; HTML report in `e2e/results/report` |
 | `make lint` | ruff, mypy (strict settings), a check that the frontend's API types match the backend models, and the monitoring checks (the dashboard matches its generator; alerts and panels use only exported metrics) |
 | `make api-types` | Regenerate `web/src/api/schema.gen.ts` after changing `backend/app/api/schemas.py` (commit the result) |
@@ -97,15 +99,16 @@ The landing zone (Azurite) and its ingest service are part of `make up`; nothing
 ## A five-minute demo
 
 1. **Sign in** as the admin and choose a new password (temporary passwords must be changed).
-2. **Search** for `data scince` (sic) or `comp sci`: matching tolerates typos and requires every word to match.
-3. **Course page:** enrollment by term against capacity, figures for this term and next, and the sections table. **Click a section** for the drill-down: seats, grades, where students come from, the roster (masked for analysts), and that section's data-quality findings.
+2. **Search** for `data scince` (sic) or `comp sci`: matching tolerates typos and requires every word to match. The catalog's size is shown under the search box, and each tab (All, Courses, Programs) shows how many match.
+   Open a **program** (e.g. *BS Computer Science*): students by status, enrollments per term, and its **Courses**: its department's courses first, then (*Show the other courses*) the others its students take. Click a course to drill into it; the breadcrumb keeps the program.
+3. **Course page:** enrollment by term against capacity, figures for this term and next, and the sections table. **Click a section** for the drill-down: seats, grades, where students come from, the roster (masked for analysts), and that section's data-quality findings, each rule's records downloadable as .xlsx (or all of them at once).
 4. **Trends:** (links that drill down end in ›; the breadcrumb at the top of each drill-down shows the way back) institution totals and departments, each compared with the same season a year earlier and with that season's average over the two previous years (Spring runs busier than Fall). **Click a department** for its courses: each course's demand per term, the same two comparisons (years a course didn't run are left out), fill rate and sections.
 5. **Forecast:** the backtest table shows how the model was chosen.
    - Pooled demand per section: **16.6% error (WAPE)**, against 37.6% for the naive same-season baseline.
    - Each course has an 80% range, a flag for over or under capacity, and recommended sections.
 6. **Publish to SIS**, then open **Integrations**. To see retries, run `make sis-failures RATE=0.8` before publishing. Each attempt shows RETRYING, with growing waits, until DELIVERED. Run `make sis-timeouts` to see a late reply resolved by idempotent replay.
 7. **LMS sync:** on **Integrations**, the *LMS activity sync* panel shows the cursor, events stored and rejected, and why. Run `make lms-burst COUNT=2000` and press **Sync now**: it fetches up to 5 pages of 200, and the background sync pages through the rest within seconds. Run `make lms-failures RATE=1`: the sync backs off (Retry-After honored) and the attempt log shows LMS rows with RETRYING and a rising attempt number (each retry is for the same page); `make lms-healthy` and it catches up without losing or duplicating events. New events also appear on the section pages' *Student activity*.
-8. **Operations:** last load; *Recent loads*, where ▸ opens a load: rows read, accepted, rejected and written per table, its findings per rule, and every rejected row with its row number, the reason and its values in the file (download them as .xlsx); data-quality rules (what flagged, corrected and rejected mean; expand a rule with ▸ for examples, or **Download .xlsx** for every record it found, with student details masked for analysts), delivery backlog, forecast accuracy, sign-in activity.
+8. **Operations:** last load; *Recent loads*, where ▸ opens a load: rows read, accepted, rejected and written per table, its findings per rule, and every rejected row with its row number, the reason and its values in the file (download them as .xlsx); data-quality rules (what flagged, for review, corrected and rejected mean; 37 rules, the *for review* ones listed last, such as students taking a course in another college or at another level, room or instructor double-booked, a registration date months before the term; expand a rule with ▸ for examples, or **Download .xlsx** for every record it found, with student details masked for analysts), delivery backlog, forecast accuracy, sign-in activity.
    With `make monitoring` running, open **Grafana**. Run `make sis-failures RATE=1` and publish a forecast. The *Delivery attempts* bars turn orange (retrying) and then red once all 6 attempts are used, within about a minute with backoff. `SisDeliveriesFailed` appears in the dashboard's *Firing alerts* table within about 30 s of that (one scrape and one evaluation). `SisRetriesElevated` needs more than 5 retries in 15 minutes, so publish a second forecast to see it too. Run `make sis-healthy` and press Retry on the Integrations page: `SisDeliveriesFailed` clears once the delivery succeeds, and `SisRetriesElevated` once the retries are older than 15 minutes.
 9. **Users** (admin): create an analyst, sign in as them, and check that student details are masked and publishing is admin-only. The **security log** shows every step.
 10. **API keys:** on **Account**, create a read key and call the API from a terminal (next section). Revoke it and the next call gets 401.
@@ -157,7 +160,7 @@ courses = pd.DataFrame(forecast["courses"])          # predicted demand, range, 
 
 | Layer | Implementation |
 |---|---|
-| Data processing | `backend/app/etl/`: one declarative table spec drives type and constraint validation (bad rows rejected, rejections cascade to child rows) and 17 business data-quality rules (flagged, or corrected only when unambiguous). Idempotent, transactional load with an advisory lock and an audit row per batch. |
+| Data processing | `backend/app/etl/`: one declarative table spec drives type and constraint validation (bad rows rejected, rejections cascade to child rows) and 37 business data-quality rules (flagged, "for review", or corrected only when unambiguous). Idempotent, transactional load with an advisory lock and an audit row per batch. |
 | Storage | PostgreSQL 16 in five schemas: `raw` (lineage), `etl` (batches, findings), `core` (constrained entities), `analytics` (materialized views, forecasts), `integration` (outbox, delivery log), plus `auth`. Alembic migrations. |
 | Application | FastAPI (`backend/app/api/`): plain SQL against the views, one error format, request IDs, role checks |
 | Analytics and forecasting | `backend/app/forecast/`: five candidate models; a rolling-origin backtest picks the most accurate; empirical 80% intervals; capacity recommendations |
@@ -179,7 +182,7 @@ backend/          FastAPI app, ETL, forecast, worker, migrations, tests (one ima
   app/assistant/  LLM client (Ollama, OpenAI-compatible, Azure), read-only tools, questions, summaries
   app/auth/       passwords, users and sessions, API keys, bootstrap, recovery CLI
   app/api/        routes, auth endpoints and guards, schemas, middleware, errors
-  migrations/     0001 schema · 0002 analytics views · 0003 outbox · 0004 auth · 0005 LMS sync · 0006 API keys · 0007 landing zone and assistant · 0008 typed uploads
+  migrations/     0001 schema · 0002 analytics views · 0003 outbox · 0004 auth · 0005 LMS sync · 0006 API keys · 0007 landing zone and assistant · 0008 typed uploads · 0009 for-review findings
   tests/unit      no database needed
   tests/integration  against the running database
 mock-sis/         external system 1: receives capacity plans (standard-library Python, own image and storage)
@@ -189,7 +192,7 @@ web/              React app and nginx config (src/api/schema.gen.ts is generated
 e2e/              Playwright smoke test (runs in the official Playwright image)
 ops/              Prometheus config and alert rules; Grafana provisioning, the dashboard and its generator; check_metrics.py
 data/             the supplied synthetic workbook
-docs/             architecture, decisions, runbook, AI-usage records
+docs/             architecture, decisions, runbook, testing, AI-usage records
 ```
 
 ## Configuration

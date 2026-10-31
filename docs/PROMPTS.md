@@ -6,7 +6,7 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 
 ## Standing instructions (applied to every response)
 
-> When asked to write code, you will be an expert in whatever architecture or language you're being asked to write in. Think carefully about the given requirements and assess whether you're meeting them, and output efficient and robust code that meet the requirements. Give instructions on how to run the code only if asked, do not create readme files and such unless asked specifically.
+> When asked to write code, you will be an expert in whatever architecture or language you're being asked to write in. Think carefully about the given requirements and assess whether you're meeting them, and output efficient and robust code that meet the requirements. Give instructions on how to run the code only if asked, do not create readme files and similar extra files unless asked specifically.
 
 **Effect:** the AI checked its work against the requirements before delivering it, and added no README or extra documentation that I hadn't asked for. This file exists because I asked for it.
 
@@ -38,7 +38,7 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 ## 2. Running it locally
 
 **Prompt 4**
-> How do I build and run this on my machine? And should I make it a git repo at the end or right now?
+> What are the steps to run this on my machine? And should I make it a git repo at the end or right now?
 
 *Result:* setup and run steps; advice to start git immediately so the history shows how the work progressed.
 
@@ -52,7 +52,7 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 *Result:* three fixes, recorded in [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md) (items 1–3).
 
 **Prompt 8**
-> how to set up a git for this?
+> how to set up a git for this? make sure that private keys and API keys are not exposed or committed.
 
 *Result:* git and GitHub setup steps (private repo, authentication, keeping `.env` out).
 

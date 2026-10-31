@@ -2,6 +2,8 @@
 
 *Snapshot written at the end of Day 1, kept as a record of the project's progress. For the finished system see the [README](../README.md), [ARCHITECTURE](ARCHITECTURE.md) and [DECISIONS](DECISIONS.md).*
 
+*Since then, among other things: the data-quality rules grew from 12 to 37 (six of them "for review"), some were made stricter (`DUPLICATE_COURSE_IN_TERM` now counts only seats: 62 → 48; activity within 14 days of its term is no longer flagged: 7,218 → 7,013), and the API gained search totals and a program's course list (`GET /api/v1/programs/{id}/courses`). The current rules and their counts are in [OVERVIEW §6](OVERVIEW.md#6-data-processing-approach) and on the Operations page.*
+
 ---
 
 ## 1. The goal

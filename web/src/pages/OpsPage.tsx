@@ -75,7 +75,7 @@ function Headline({ s }: { s: OpsSummary }) {
       <StatTile
         label="Data quality (latest load)"
         value={fmtInt(s.data_quality.flagged + s.data_quality.corrected + s.data_quality.rejected)}
-        sub={`${fmtInt(s.data_quality.flagged)} flagged · ${fmtInt(s.data_quality.corrected)} corrected · ${fmtInt(s.data_quality.rejected)} rejected`}
+        sub={`${fmtInt(s.data_quality.flagged - s.data_quality.for_review)} flagged · ${fmtInt(s.data_quality.for_review)} for review · ${fmtInt(s.data_quality.corrected)} corrected · ${fmtInt(s.data_quality.rejected)} rejected`}
       />
       <StatTile
         label="SIS deliveries waiting"
@@ -123,7 +123,10 @@ function QualityRules({ rules }: { rules: QualityRule[] }) {
         Every load checks each row against these rules. <strong>Rejected</strong> rows could not be stored safely
         and were left out. <strong>Corrected</strong> rows were stored with an unambiguous fix (the original stays
         in the load's raw copy). <strong>Flagged</strong> rows are real records with odd values: they are stored
-        as they are, and the pages and the forecast take them into account. Counts are findings, so a row that
+        as they are, and the pages and the forecast take them into account. <strong>For review</strong> rules,
+        listed last, are not errors: they find records worth a look, such as students taking a course in another
+        college or at another level of study, a waitlist next to free seats, or a part-time student with a full
+        load. Counts are findings, so a row that
         breaks two rules counts twice. Most findings here are deliberate inconsistencies in the synthetic
         dataset, such as activity timestamped outside its term. Expand a rule for examples, or download every
         record it found as an Excel sheet{isAdmin ? "" : " (student names, emails and numbers are masked)"}.
@@ -168,9 +171,11 @@ function RuleRow({ rule: r, open, toggle }: { rule: QualityRule; open: boolean; 
         <td className="wrap">{r.description}</td>
         <td>{r.entity.replace(/_/g, " ")}</td>
         <td>
-          <span className={r.action === "rejected" ? "badge crit" : r.action === "corrected" ? "badge accent" : "badge warn"}>
-            {r.action}
-          </span>
+          {r.severity === "info" ? <span className="badge">for review</span> : (
+            <span className={r.action === "rejected" ? "badge crit" : r.action === "corrected" ? "badge accent" : "badge warn"}>
+              {r.action}
+            </span>
+          )}
         </td>
         <td className="num">{fmtInt(r.findings)}</td>
         <td>

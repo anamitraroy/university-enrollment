@@ -29,6 +29,7 @@ from app.api.schemas import (
     LoadFinding,
     OpsSummary,
     OutboxEntry,
+    ProgramCourses,
     ProgramDetail,
     ProgramEnrollment,
     QualitySample,
@@ -96,7 +97,10 @@ def search(
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> SearchResponse:
     results = repo.search(conn, q.strip(), type, limit, get_settings().search_similarity_threshold)
-    return SearchResponse.model_validate({"query": q, "results": results})
+    threshold = get_settings().search_similarity_threshold
+    totals = repo.search_totals(conn, q.strip(), threshold)
+    catalog = totals if not q.strip() else repo.search_totals(conn, "", threshold)
+    return SearchResponse.model_validate({"query": q, "results": results, "totals": totals, "catalog": catalog})
 
 
 @api.get("/courses/{course_id}", response_model=CourseDetail, tags=["courses"])
@@ -125,6 +129,12 @@ def program(program_id: int, conn: Db) -> dict:
 def program_enrollment(program_id: int, conn: Db) -> ProgramEnrollment:
     return ProgramEnrollment.model_validate(
         {"program_id": program_id, "terms": repo.program_enrollment(conn, program_id)})
+
+
+@api.get("/programs/{program_id}/courses", response_model=ProgramCourses, tags=["programs"],
+         summary="The program's department's courses and the other courses its students take")
+def program_courses(program_id: int, conn: Db) -> ProgramCourses:
+    return ProgramCourses.model_validate(repo.program_courses(conn, program_id))
 
 
 @api.get("/sections/{section_id}", response_model=SectionDetail, tags=["sections"],
@@ -336,6 +346,21 @@ def ops_load_export(batch_id: int, request: Request, user: User, conn: Db,
     data, filename, rows, pii = export_findings(conn, unmasked=user.is_admin, batch_id=batch_id, action=action)
     audit(conn, "pii.quality_exported" if pii else "ops.quality_exported", request_context(request, user),
           {"load_batch_id": batch_id, "action": action, "rows": rows})
+    conn.commit()
+    return Response(data, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@api.get("/sections/{section_id}/data-quality/export", tags=["sections"], response_class=Response,
+         responses={200: {"content": {XLSX: {}}, "description": "An .xlsx workbook"}},
+         summary="The section's data-quality findings in the latest load (on the section, its enrollments and its "
+                 "activity), optionally of one rule, as an Excel workbook; admins' exports are audited.")
+def section_quality_export(section_id: int, request: Request, user: User, conn: Db,
+                           rule: Annotated[str | None, Query(max_length=64)] = None) -> Response:
+    from app.quality_export import export_findings
+
+    data, filename, rows, pii = export_findings(conn, unmasked=user.is_admin, rule_code=rule, section_id=section_id)
+    audit(conn, "pii.quality_exported" if pii else "ops.quality_exported", request_context(request, user),
+          {"section_id": section_id, "rule": rule, "rows": rows})
     conn.commit()
     return Response(data, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 

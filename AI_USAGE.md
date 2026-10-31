@@ -60,6 +60,7 @@ I take responsibility for all submitted work. I reviewed it, ran it, tested it, 
 ## Where the AI's help mattered most
 
 - **Data profiling before design.** The AI profiled every sheet first and found the dataset's quality problems: grades on unfinished terms, over-capacity sections, letter grades that contradict scores, and activity outside term dates. It also found how thin each course's history is: no course was offered in all 6 terms. These findings shaped the ETL (flag rather than drop), the metric definitions (demand includes the waitlist) and the forecasting approach (pool across courses).
+- **Finding logical inconsistencies on request.** Asked whether the data held contradictions the rules missed, the AI tested about 40 candidates in SQL and reported the ones that occur (still *Enrolled* in closed terms, enrolled before the entry year, graduates short of their program's credits, double-booked rooms, instructors and students, and more), with counts and which could be legitimate; I chose which to add as rules (all but one: 17 new rules, 3 of them for review).
 - **Architecture:**
   - a layered schema (`raw` / `etl` / `core` / `analytics` / `integration`)
   - an idempotent, transactional loader

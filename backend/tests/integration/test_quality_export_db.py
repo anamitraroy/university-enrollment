@@ -119,3 +119,42 @@ def test_a_load_drill_down_shows_each_rejected_row_as_it_was_in_the_file(admin_c
             conn.execute(text("DELETE FROM etl.load_batch WHERE source_file = 'pytest-bad.csv'"))
             conn.execute(text("SELECT analytics.refresh_all()"))
             conn.commit()
+
+
+def test_a_sections_findings_are_exported_as_on_its_page(analyst_client):
+    import openpyxl
+    from sqlalchemy import text
+
+    from app.db import get_engine
+
+    with get_engine().connect() as conn:            # the section with the most findings on itself and its rows
+        section_id = conn.execute(text("""
+            SELECT e.section_id FROM etl.dq_issue q JOIN core.enrollments e ON e.enrollment_id = q.entity_id
+            WHERE q.entity = 'enrollment' AND q.load_batch_id = (SELECT load_batch_id FROM etl.load_batch
+                  WHERE status = 'succeeded' ORDER BY finished_at DESC LIMIT 1)
+            GROUP BY 1 ORDER BY count(*) DESC LIMIT 1""")).scalar()
+    if section_id is None:
+        pytest.skip("the latest load has no enrollment findings")
+    page = analyst_client.get(f"/api/v1/sections/{section_id}").json()
+    counts = {q["rule_code"]: q["n"] for q in page["data_quality"]}
+
+    r = analyst_client.get(f"/api/v1/sections/{section_id}/data-quality/export")
+    assert r.status_code == 200, r.text
+    assert f"section-{page['section_code'].lower().replace(' ', '-')}" in r.headers["content-disposition"]
+    wb = openpyxl.load_workbook(io.BytesIO(r.content))
+    exported: dict[str, int] = {}
+    for ws in wb.worksheets[:-1]:
+        for row in ws.iter_rows(min_row=2, values_only=True):
+            exported[row[0]] = exported.get(row[0], 0) + 1
+    assert exported == counts                                   # every finding the page counts, and no others
+    about = {k.value: v.value for k, v in wb["About"].iter_rows()}
+    assert page["section_code"] in about["Section"]
+
+    code = max(counts, key=lambda c: counts[c])
+    one = analyst_client.get(f"/api/v1/sections/{section_id}/data-quality/export", params={"rule": code})
+    _, rows = _sheet(one)
+    assert one.status_code == 200 and len(rows) == counts[code] and {x["rule"] for x in rows} == {code}
+
+    assert analyst_client.get("/api/v1/sections/999999/data-quality/export").status_code == 404
+    assert analyst_client.get(f"/api/v1/sections/{section_id}/data-quality/export",
+                              params={"rule": "NO_SUCH_RULE"}).status_code == 404

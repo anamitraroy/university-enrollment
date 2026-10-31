@@ -8,7 +8,7 @@ How to check the system and fix the common problems. All commands run from the r
 |---|---|---|
 | Containers | `docker compose ps` | `db`, `api`, `worker`, `mock-sis`, `mock-lms`, `lms-sync`, `web` up; `migrate`, `etl`, `forecast` exited 0 |
 | Liveness / readiness | `curl -s localhost:8000/health` · `curl -s localhost:8000/ready` | `{"status":"ok"}` · `"status":"ready"` with a `last_load_batch_id` |
-| Overall state | Operations page (http://localhost:8080/ops) | Last load succeeded; nothing waiting long in deliveries; no failed deliveries |
+| Overall state | Operations page (http://localhost:8080/ops) | *Last data load* is *Completed*; nothing waiting long in deliveries; no failed deliveries |
 | Metrics | `curl -s localhost:8000/metrics \| grep ^enrollment_` | `enrollment_db_up 1.0`; `enrollment_etl_last_batch_failed 0.0` |
 | Dashboards *(after `make monitoring`)* | Grafana http://localhost:3000 → *Enrollment Insights · Operations* | Headline stats green; *Firing alerts* empty |
 | Alert rules | Prometheus http://localhost:9090/alerts | All rules *inactive* (green) |
@@ -60,6 +60,10 @@ Every request gets an `X-Request-ID` at nginx (or keeps a well-formed one sent b
 - The database is unchanged: the load is all-or-nothing.
 - If the workbook is missing sheets or columns, `make etl-dry` names them.
 - Fix the file and run `make etl`.
+
+**New rules after an upgrade show no findings.** Rules run when data is loaded, so findings of a rule added in a new version appear after the next load: `make etl` reloads the workbook (idempotent), or upload a file. Migrations run with `make up`.
+
+**Many findings for one rule.** Expand the rule (▸) for examples and download its records (.xlsx) to see what they have in common; on a section page, **Download .xlsx** gives the same for that section only. *For review* rules (listed last, counted apart from the other flags) are not errors and need no fix; for a *flagged* rule, fix the values at the source and load the file again.
 
 **Deliveries stuck in Queued or Sending.**
 - Check that the worker is running: `docker compose ps worker`, then `docker compose logs worker --tail 50`.

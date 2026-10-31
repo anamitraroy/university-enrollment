@@ -1,8 +1,9 @@
 import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { api } from "../api/client";
-import type { SectionDetail } from "../api/types";
+import type { QualityFinding, SectionDetail } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
 import { DrillLink, TrailPage } from "../components/Trail";
 import { StatTile } from "../components/StatTile";
 import { EmptyState, ErrorState, LoadingBlock } from "../components/States";
@@ -153,26 +154,52 @@ function Engagement({ s }: { s: SectionDetail }) {
 }
 
 function DataQuality({ s }: { s: SectionDetail }) {
+  const { isAdmin } = useAuth();
+  const all = useMutation({ mutationFn: () => api.exportSectionQuality(s.section_id) });
+  const total = s.data_quality.reduce((n, q) => n + q.n, 0);
   return (
     <section className="section card" aria-labelledby="dq-h">
       <div className="section-head">
         <h2 id="dq-h">Data quality</h2>
-        <span className="muted">Findings from the latest load for this section, its enrollments and activity</span>
+        {total > 0 && (
+          <button type="button" className="button secondary small" disabled={all.isPending} onClick={() => all.mutate()}
+            aria-label={`Download all ${fmtInt(total)} findings for this section as .xlsx`}>
+            {all.isPending ? "Preparing…" : "Download all (.xlsx)"}
+          </button>
+        )}
       </div>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Findings from the latest load for this section, its enrollments and its activity. Download a rule's records,
+        or all of them, as an Excel sheet: what the rule saw, then the record
+        {isAdmin ? "" : " (student names, emails and numbers are masked)"}.
+      </p>
+      {all.isError && <div className="form-error" role="alert">{(all.error as Error).message}</div>}
       {s.data_quality.length === 0 ? (
         <EmptyState>No findings.</EmptyState>
       ) : (
         <ul className="dq-list">
-          {s.data_quality.map((q) => (
-            <li key={`${q.rule_code}-${q.entity}`}>
-              <span className={q.action === "corrected" ? "badge accent" : "badge warn"}>{q.action}</span>
-              <span><strong>{fmtInt(q.n)}</strong> × {q.message}</span>
-              <code className="muted">{q.rule_code}</code>
-            </li>
-          ))}
+          {s.data_quality.map((q) => <Finding key={`${q.rule_code}-${q.entity}`} sectionId={s.section_id} q={q} />)}
         </ul>
       )}
     </section>
+  );
+}
+
+function Finding({ sectionId, q }: { sectionId: number; q: QualityFinding }) {
+  const exporting = useMutation({ mutationFn: () => api.exportSectionQuality(sectionId, q.rule_code) });
+  return (
+    <li>
+      {q.severity === "info" ? <span className="badge">for review</span>
+        : <span className={q.action === "corrected" ? "badge accent" : "badge warn"}>{q.action}</span>}
+      <span><strong>{fmtInt(q.n)}</strong> × {q.message}</span>
+      <code className="muted">{q.rule_code}</code>
+      <button type="button" className="button secondary small" disabled={exporting.isPending}
+        onClick={() => exporting.mutate()}
+        aria-label={`Download the ${fmtInt(q.n)} records for ${q.rule_code} in this section as .xlsx`}>
+        {exporting.isPending ? "Preparing…" : "Download .xlsx"}
+      </button>
+      {exporting.isError && <div className="form-error" role="alert">{(exporting.error as Error).message}</div>}
+    </li>
   );
 }
 

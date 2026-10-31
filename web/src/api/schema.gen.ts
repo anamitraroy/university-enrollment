@@ -458,6 +458,7 @@ export interface LoadFinding {
 export interface LoadRuleCount {
   rule_code: string;
   action: string;
+  severity: "error" | "warning" | "info";
   entity: string;
   findings: number;
   /** Rejections carried over from an earlier load of other data */
@@ -505,6 +506,7 @@ export interface OpsAuth {
 export interface OpsDataQuality {
   rejected: number;
   flagged: number;
+  for_review: number;
   corrected: number;
   rules: QualityRule[];
 }
@@ -584,6 +586,27 @@ export interface ProgramCount {
   n: number;
 }
 
+export interface ProgramCourse {
+  course_id: number;
+  code: string;
+  course_title: string;
+  course_level: string;
+  credits: number;
+  status: string;
+  department_name: string;
+  in_department: boolean;
+  students: number;
+  seats_taken: number;
+  students_now: number;
+}
+
+export interface ProgramCourses {
+  program_id: number;
+  department_name: string;
+  current_term_name: string | null;
+  courses: ProgramCourse[];
+}
+
 export interface ProgramDetail {
   program_id: number;
   program_code: string;
@@ -618,6 +641,7 @@ export interface QualityFinding {
   rule_code: string;
   entity: string;
   action: string;
+  severity: "error" | "warning" | "info";
   message: string;
   n: number;
 }
@@ -625,7 +649,7 @@ export interface QualityFinding {
 export interface QualityRule {
   rule_code: string;
   action: "rejected" | "flagged" | "corrected";
-  severity: string;
+  severity: "error" | "warning" | "info";
   entity: string;
   findings: number;
   description: string;
@@ -668,6 +692,8 @@ export interface RosterStudent {
 export interface SearchResponse {
   query: string;
   results: SearchResult[];
+  totals: SearchTotals;
+  catalog: SearchTotals;
 }
 
 export interface SearchResult {
@@ -679,6 +705,11 @@ export interface SearchResult {
   detail: string;
   status: string;
   score: number;
+}
+
+export interface SearchTotals {
+  course: number;
+  program: number;
 }
 
 export interface SectionDetail {

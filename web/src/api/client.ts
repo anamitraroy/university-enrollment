@@ -33,6 +33,7 @@ import type {
   SectionRoster,
   User,
   ProgramDetail,
+  ProgramCourses,
   ProgramEnrollment,
   SearchResponse,
   SearchType,
@@ -165,6 +166,7 @@ export const api = {
     get<SectionSummary[]>(`/courses/${id}/sections`, { term_id: termId }),
   program: (id: number) => get<ProgramDetail>(`/programs/${id}`),
   programEnrollment: (id: number) => get<ProgramEnrollment>(`/programs/${id}/enrollment`),
+  programCourses: (id: number) => get<ProgramCourses>(`/programs/${id}/courses`),
   courseForecast: (id: number) => get<CourseForecast | null>(`/courses/${id}/forecast`),
   section: (id: number) => get<SectionDetail>(`/sections/${id}`),
   termTrends: () => get<TermTrend[]>("/trends/terms"),
@@ -195,6 +197,9 @@ export const api = {
     get<LoadFinding[]>(`/ops/loads/${id}/findings`, { action, limit }),
   exportLoad: (id: number, action?: "rejected") =>
     download(`/ops/loads/${id}/export${action ? `?action=${action}` : ""}`, `load-${action ?? "findings"}-batch-${id}.xlsx`),
+  exportSectionQuality: (sectionId: number, rule?: string) =>
+    download(`/sections/${sectionId}/data-quality/export${rule ? `?rule=${encodeURIComponent(rule)}` : ""}`,
+      `section-${sectionId}-${rule ? rule.toLowerCase() : "findings"}.xlsx`),
   exportQualityRule: (rule: string) =>
     download(`/ops/data-quality/${encodeURIComponent(rule)}/export`, `data-quality-${rule.toLowerCase()}.xlsx`),
 

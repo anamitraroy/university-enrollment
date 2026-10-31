@@ -22,6 +22,7 @@ from sqlalchemy import Connection, text
 
 from app import ops
 from app.api.privacy import mask_email, mask_name, mask_student_number
+from app.api.repository import SECTION_FINDINGS
 from app.core.errors import NotFoundError
 from app.etl.sources import LABELS
 from app.etl.spec import TABLES
@@ -121,19 +122,32 @@ def _batch(conn: Connection, batch_id: int | None) -> dict[str, Any]:
     return dict(row)
 
 
+def _section(conn: Connection, section_id: int) -> dict[str, Any]:
+    row = conn.execute(text("SELECT s.section_code, t.term_name FROM core.sections s "
+                            "JOIN core.terms t ON t.term_id = s.term_id WHERE s.section_id = :s"),
+                       {"s": section_id}).mappings().first()
+    if row is None:
+        raise NotFoundError("section", section_id)
+    return dict(row)
+
+
 def export_findings(conn: Connection, unmasked: bool, *, rule_code: str | None = None, batch_id: int | None = None,
-                    action: str | None = None) -> tuple[bytes, str, int, bool]:
-    """Findings of one load (the latest successful one by default), optionally of one rule or one action, as
-    a workbook with one sheet per kind of record. Returns (xlsx, file name, findings, student details included)."""
+                    action: str | None = None, section_id: int | None = None) -> tuple[bytes, str, int, bool]:
+    """Findings of one load (the latest successful one by default), optionally of one rule, one action, or one
+    section (the section, its enrollments and its activity, as on the section page), as a workbook with one sheet
+    per kind of record. Returns (xlsx, file name, findings, student details included)."""
     batch = _batch(conn, batch_id)
-    findings = [dict(f) for f in conn.execute(text("""
+    section = _section(conn, section_id) if section_id is not None else None
+    in_section = f"AND {SECTION_FINDINGS.format(q='')}" if section else ""
+    findings = [dict(f) for f in conn.execute(text(f"""
         SELECT load_batch_id, rule_code, entity, entity_id, action, message, details FROM etl.dq_issue
         WHERE load_batch_id = :b AND (CAST(:r AS text) IS NULL OR rule_code = :r)
-          AND (CAST(:a AS text) IS NULL OR action = :a)
+          AND (CAST(:a AS text) IS NULL OR action = :a) {in_section}
         ORDER BY entity, rule_code, entity_id NULLS LAST, dq_issue_id LIMIT :n"""),
-        {"b": batch["load_batch_id"], "r": rule_code, "a": action, "n": MAX_ROWS}).mappings().all()]
+        {"b": batch["load_batch_id"], "r": rule_code, "a": action, "n": MAX_ROWS, "id": section_id}
+    ).mappings().all()]
     if not findings:
-        raise NotFoundError("data-quality findings", rule_code or action or batch["load_batch_id"])
+        raise NotFoundError("data-quality findings", rule_code or action or section_id or batch["load_batch_id"])
     in_file = file_rows(conn, findings)
 
     wb = Workbook(write_only=True)
@@ -184,6 +198,8 @@ def export_findings(conn: Connection, unmasked: bool, *, rule_code: str | None =
     about = wb.create_sheet("About")
     rules = sorted({f["rule_code"] for f in findings})
     for k, v in (
+        *((("Section", f"{section['section_code']} · {section['term_name']} (section {section_id})"),)
+          if section else ()),
         ("Load batch", batch["load_batch_id"]),
         ("File", batch["source_file"]),
         ("Loaded", "the full workbook" if batch["scope"] == "workbook" else f"only {batch['scope']} records"),
@@ -205,7 +221,11 @@ def export_findings(conn: Connection, unmasked: bool, *, rule_code: str | None =
     buf = io.BytesIO()
     wb.save(buf)
     what = (rule_code.lower().replace("_", "-") if rule_code else action or "findings")
-    name = f"{'data-quality' if rule_code else 'load'}-{what}-batch-{batch['load_batch_id']}.xlsx"
+    if section:
+        code = "".join(ch if ch.isalnum() else "-" for ch in str(section["section_code"])).strip("-").lower()
+        name = f"section-{code}-{section['term_name'].lower().replace(' ', '-')}-{what}.xlsx"
+    else:
+        name = f"{'data-quality' if rule_code else 'load'}-{what}-batch-{batch['load_batch_id']}.xlsx"
     return buf.getvalue(), name, len(findings), pii_included
 
 

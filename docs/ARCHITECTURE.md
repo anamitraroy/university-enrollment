@@ -76,7 +76,7 @@ flowchart TB
     EX --> V[validate<br/>types · required · allowed values · ranges · keys · FKs]
     V -- rejected rows --> DQ[(etl.dq_issue)]
     V --> T[derive<br/>season, term order]
-    T --> Q[quality rules<br/>17 checks: flag or correct]
+    T --> Q[quality rules<br/>37 checks: flag, for review, or correct]
     Q -- findings --> DQ
     Q --> CORE[(core.*<br/>typed, constrained entities)]
     CORE --> MV[(analytics materialized views<br/>section · course · department · program × term)]
@@ -207,6 +207,7 @@ erDiagram
     DQ_ISSUE { bigint dq_issue_id PK
                text rule_code
                text action "rejected, flagged, corrected"
+               text severity "error, warning, info (for review)"
                text entity
                bigint entity_id }
     RAW_SOURCE_ROW { bigint load_batch_id FK

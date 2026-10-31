@@ -40,19 +40,26 @@ def list_terms(conn: Connection) -> list[dict[str, Any]]:
                        "FROM core.terms ORDER BY term_seq")
 
 
+# Every token must match its column: as a substring, or as a fuzzy word match (pg_trgm's <%).
+_MATCH = """(cardinality(CAST(:tokens AS text[])) = 0 OR (
+              SELECT bool_and({col} ILIKE x.pat OR x.tok <% {col})
+              FROM unnest(CAST(:tokens AS text[]), CAST(:patterns AS text[])) AS x(tok, pat)))"""
+
+
+def _prepare(conn: Connection, query: str, threshold: float) -> tuple[list[str], list[str]]:
+    """The query's tokens and ILIKE patterns; sets the fuzzy-match threshold for this transaction."""
+    conn.execute(text("SELECT set_config('pg_trgm.word_similarity_threshold', :t, true)"), {"t": str(threshold)})
+    return tokenize(query)
+
+
 def search(conn: Connection, query: str, kind: str, limit: int, threshold: float) -> list[dict[str, Any]]:
     """Every token must match (substring or fuzzy word match); results ranked by mean similarity.
 
     The trigram GIN indexes on search_text serve both the ILIKE and the <% (word similarity) tests.
     An empty query browses the catalog alphabetically.
     """
-    tokens, patterns = tokenize(query)
-    conn.execute(text("SELECT set_config('pg_trgm.word_similarity_threshold', :t, true)"),
-                 {"t": str(threshold)})
-
-    match = """(cardinality(CAST(:tokens AS text[])) = 0 OR (
-                  SELECT bool_and({col} ILIKE x.pat OR x.tok <% {col})
-                  FROM unnest(CAST(:tokens AS text[]), CAST(:patterns AS text[])) AS x(tok, pat)))"""
+    tokens, patterns = _prepare(conn, query, threshold)
+    match = _MATCH
     score = """COALESCE((SELECT avg(word_similarity(tok, {col}))
                          FROM unnest(CAST(:tokens AS text[])) AS tok), 0)"""
     parts = []
@@ -72,6 +79,18 @@ def search(conn: Connection, query: str, kind: str, limit: int, threshold: float
             WHERE {match.format(col='p.search_text')}""")
     sql = " UNION ALL ".join(parts) + " ORDER BY score DESC, type DESC, code LIMIT :limit"
     return _rows(conn, sql, tokens=tokens, patterns=patterns, limit=limit)
+
+
+def search_totals(conn: Connection, query: str, threshold: float) -> dict[str, int]:
+    """How many courses and programs match `query` (all of them for an empty query), whatever the type filter
+    and limit, so the page can say "20 of 120" and label each tab. Same matching rule as search()."""
+    tokens, patterns = _prepare(conn, query, threshold)
+    match = _MATCH
+    row = conn.execute(text(f"""
+        SELECT (SELECT count(*) FROM core.courses c WHERE {match.format(col='c.search_text')})::int AS course,
+               (SELECT count(*) FROM core.programs p WHERE {match.format(col='p.search_text')})::int AS program"""),
+                       {"tokens": tokens, "patterns": patterns}).mappings().one()
+    return dict(row)
 
 
 def get_course(conn: Connection, course_id: int) -> dict[str, Any]:
@@ -138,6 +157,40 @@ def program_enrollment(conn: Connection, program_id: int) -> list[dict[str, Any]
         ORDER BY t.term_seq""", id=program_id)
 
 
+def program_courses(conn: Connection, program_id: int) -> dict[str, Any]:
+    """The courses of a program. The data has no curriculum, so they are the courses of the program's own
+    department and every other course its students have taken (a seat or a waitlist place, in any term), with
+    how many of its students took each, overall and in the current (Active) term."""
+    program = get_program(conn, program_id)   # 404 for an unknown program
+    current = conn.execute(text("SELECT term_id, term_name FROM core.terms WHERE status = 'Active' "
+                                "ORDER BY term_seq DESC LIMIT 1")).mappings().first()
+    courses = _rows(conn, """
+        WITH taken AS (
+            SELECT s.course_id,
+                   count(DISTINCT e.student_id) AS students,
+                   count(*) FILTER (WHERE e.enrollment_status IN ('Enrolled', 'Completed')) AS seats_taken,
+                   count(DISTINCT e.student_id) FILTER (WHERE s.term_id = CAST(:current AS integer)) AS students_now
+            FROM core.enrollments e
+            JOIN core.students st ON st.student_id = e.student_id
+            JOIN core.sections s  ON s.section_id = e.section_id
+            WHERE st.program_id = :id AND e.enrollment_status IN ('Enrolled', 'Completed', 'Waitlisted')
+            GROUP BY s.course_id)
+        SELECT c.course_id, c.subject_code || ' ' || c.course_number AS code, c.course_title, c.course_level,
+               c.credits, c.status, d.department_name, (c.department_id = p.department_id) AS in_department,
+               COALESCE(t.students, 0)::int AS students, COALESCE(t.seats_taken, 0)::int AS seats_taken,
+               COALESCE(t.students_now, 0)::int AS students_now
+        FROM core.programs p
+        JOIN core.courses c     ON c.department_id = p.department_id
+                                OR c.course_id IN (SELECT course_id FROM taken)
+        JOIN core.departments d ON d.department_id = c.department_id
+        LEFT JOIN taken t       ON t.course_id = c.course_id
+        WHERE p.program_id = :id
+        ORDER BY in_department DESC, students DESC, c.subject_code, c.course_number""",
+                    id=program_id, current=current["term_id"] if current else None)
+    return {"program_id": program["program_id"], "department_name": program["department"]["department_name"],
+            "current_term_name": current["term_name"] if current else None, "courses": courses}
+
+
 def last_successful_load(conn: Connection) -> dict[str, Any] | None:
     row = conn.execute(text("SELECT load_batch_id, finished_at FROM etl.load_batch WHERE status = 'succeeded' "
                             "ORDER BY finished_at DESC LIMIT 1")).mappings().first()
@@ -200,20 +253,25 @@ def get_section(conn: Connection, section_id: int) -> dict[str, Any]:
         FROM core.student_activity WHERE section_id = :id
         GROUP BY 1 ORDER BY events DESC""", id=section_id)
 
-    row["data_quality"] = _rows(conn, """
+    row["data_quality"] = _rows(conn, f"""
         WITH batch AS (
             SELECT load_batch_id FROM etl.load_batch WHERE status = 'succeeded'
             ORDER BY finished_at DESC LIMIT 1
         )
-        SELECT q.rule_code, q.entity, q.action, q.message, count(*)::int AS n
+        SELECT q.rule_code, q.entity, q.action, q.severity, q.message, count(*)::int AS n
         FROM etl.dq_issue q JOIN batch b ON b.load_batch_id = q.load_batch_id
-        WHERE (q.entity = 'section' AND q.entity_id = :id)
-           OR (q.entity = 'enrollment' AND q.entity_id IN
-                (SELECT enrollment_id FROM core.enrollments WHERE section_id = :id))
-           OR (q.entity = 'student_activity' AND q.entity_id IN
-                (SELECT activity_id FROM core.student_activity WHERE section_id = :id))
-        GROUP BY 1, 2, 3, 4 ORDER BY n DESC, q.rule_code""", id=section_id)
+        WHERE {SECTION_FINDINGS.format(q='q.')}
+        GROUP BY 1, 2, 3, 4, 5 ORDER BY q.severity = 'info', n DESC, q.rule_code""", id=section_id)
     return row
+
+
+# A section's findings: on the section itself, its enrollments and its activity. `{q}` is the dq_issue alias
+# with its dot (or empty); the section id is the :id parameter. Shared by the section page and its export.
+SECTION_FINDINGS = """(({q}entity = 'section' AND {q}entity_id = :id)
+           OR ({q}entity = 'enrollment' AND {q}entity_id IN
+                (SELECT enrollment_id FROM core.enrollments WHERE section_id = :id))
+           OR ({q}entity = 'student_activity' AND {q}entity_id IN
+                (SELECT activity_id FROM core.student_activity WHERE section_id = :id)))"""
 
 
 # ---------------------------------------------------------------- trends
