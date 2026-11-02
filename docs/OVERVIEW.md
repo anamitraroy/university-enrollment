@@ -9,6 +9,7 @@ A single document covering what the application does, how it is built, and how i
 | [DECISIONS.md](DECISIONS.md) | Every design decision with its reason and trade-off |
 | [RUNBOOK.md](RUNBOOK.md) | Health checks, tracing a request, what to do when each alert fires, common problems |
 | [TESTING.md](TESTING.md) | Every test suite file by file, how to run each, what it needs, CI, and what is checked by hand |
+| [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) | How to add or change endpoints, pages, tables, columns, views, rules, forecast models, LLM tools and settings; querying Postgres; alerts, metrics and the dashboard |
 | [AI_USAGE.md](../AI_USAGE.md) and [ai/](ai/) | How AI assistance was used, the prompts, and what changed after review |
 
 Contents:

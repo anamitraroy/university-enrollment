@@ -184,5 +184,5 @@ The stack itself still uses the mock SIS, mock LMS and Azurite, so `make e2e` an
 | `make test-db` fails on counts after uploading files | Uploads change the data the tests read; `make reset` returns to the workbook |
 | `make lint`: `schema.gen.ts is out of date` | An API model changed: `make api-types`, and commit the file |
 | `make lint`: dashboard differs from its generator | `make dashboard`, and commit the JSON |
-| `make e2e` or `make load` can't sign in | The stack isn't up, or nginx's sign-in limit (5 a minute) was hit by repeated runs: wait a minute |
+| `make e2e` or `make load` can't sign in | The stack isn't up, or nginx's sign-in limit (10 a minute per IP, bursts of 5) was hit by repeated runs: wait a minute |
 | A Playwright step fails | Open `e2e/results/report/index.html` for the trace, screenshots and the failing locator |

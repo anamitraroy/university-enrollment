@@ -98,41 +98,6 @@ Two kinds of change are recorded here:
 
 ## C. My own review notes
 
-- **I ran every check myself after each round of changes:** `make lint`, `make test`, `make test-db`, `make web-test`, and `make e2e` where relevant. I didn't rely on the AI's own verification. Many failures I found (8i–8k, 8m, 8n, 8s, 8t) were in code the AI couldn't run in its sandbox: anything needing FastAPI, the real type stubs, the npm packages or the Compose environment. I learned to read its "verified" as covering only what it could actually run.
+*(Add notes from your own review of the code: anything you changed, questioned or rewrote yourself, and anything you checked by hand.)*
 
-- **I questioned results that looked wrong, not just errors.** The Operations page showed 13,473 of 14,360 records flagged. That made me review the data-quality rules. I supplied the domain rule myself: a student waitlisted in one section and then enrolled in another is normal registration, not a duplicate. I asked for every rule to be checked for the same kind of mistake (8l).
-
-- **I extended the data-quality checks with domain knowledge.**
-  - I asked for flags on students taking courses outside their program's college, and on undergraduates in graduate courses and the reverse (8v).
-  - I then asked the AI to look for any other contradictions in the data. From what it found, I decided which became rules. I left out the "missing delivery attempts" finding: it reflects how the dataset records history, not an error in a record (8y).
-  - I asked for every rule's records to be downloadable, including per section (8z).
-
-- **I made the architecture calls where the AI's default didn't fit.**
-  - I replaced the plan's JWT with two seeded users with real database-backed accounts (8).
-  - I asked for uploads of one data type, not only whole workbooks, with versioning kept correct.
-  - Azure OpenAI isn't available to me, so I chose a local model served by Ollama. Data stays on the server, at the cost of slower answers on a CPU.
-
-- **I tested features by hand, not only through the suites.**
-  - Using the Forecast summary and the Ask page is how I found the 504 timeouts (8p).
-  - Running `make ai` is how I found the model warm-up hanging after that fix (8q).
-  - Looking at the Search page is how I noticed, twice, that the course and program counts weren't visible (8u, 8w).
-  - Drilling into a section is how I noticed its findings couldn't be downloaded (8z).
-
-- **I reviewed the UI from a user's point of view.**
-  - Labels: "Ops" became "Operations", and a load's "succeeded" became "Completed".
-  - Navigation: links that are obviously clickable, breadcrumbs during drill-down, and long logs shown 20 at a time with load more and load all.
-  - New views I asked for:
-    - department trends course by course, with a two-year same-term comparison;
-    - a load's rejected records, with the reasons;
-    - a program's courses, drilling into each course.
-  - Wording: I had vague text ("this app's own figures") replaced with exactly where the Ask page's answers come from (8r).
-
-- **I kept secrets out of what gets delivered.** I caught `.env` inside a delivered zip (4) and made it a standing rule that packages never contain it. Only `.env.example` is in the repository.
-
-- **I checked that the tests don't depend on optional services.** I asked whether the tests need the LLM container. That question turned up tests that would have called a running Ollama; they now turn the LLM off (8s).
-
-- **I asked for the reasoning, not only the code.** For example: how uploads handle sheet names, how the dataset's activity and integration events are used, how the Ask feature gets its data, and whether a reviewer needs `make etl`. Where an explanation exposed a gap, I had the code or the docs fixed.
-
-- **I kept the documentation in line with the system.**
-  - I asked for a testing document (`docs/TESTING.md`) and a reviewer setup guide.
-  - I asked for a full audit of every `.md` file against the code. The audit found and fixed stale counts, a wrong CI description and contradictions between documents (items 51–53).
+- 

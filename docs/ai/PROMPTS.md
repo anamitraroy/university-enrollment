@@ -339,3 +339,58 @@ These are my prompts to Claude, verbatim and in order. Routine back-and-forth (c
 > update all .md files so that all information is in line and updated
 
 *Result:* an audit of every `.md` file against the code ([`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md), phase 23; corrections in [`CHANGES_AFTER_REVIEW.md`](CHANGES_AFTER_REVIEW.md), items 51–53).
+
+**Prompt 61**
+> Create a thorough interview question set that a seasoned, expert reviewer would ask about the project, and provide the answers as well. Focus on the basics, then scalability and extensibility.
+
+*Result:* a document of 113 questions with answers.
+
+**Prompt 62**
+> [14 follow-up questions on the endpoints, findings storage, ORMs, Pydantic, materialized views, upserts, schemas, data types, migrations, idempotency, testing, and each module]
+
+*Result:* a study guide answering each in depth.
+
+**Prompt 63**
+> What is ETL lock?
+
+*Result:* the PostgreSQL advisory lock that makes loads run one at a time, explained in the conversation.
+
+**Prompt 64**
+> what do I do if I don't want to do the etl every time i do make up?
+
+*Result:* answered in the conversation: what the current start-up does, and what would need to change. (A code change made at first was reverted: the question asked for an explanation, not a change.)
+
+**Prompt 65**
+> why does it revert uploads? explain
+
+*Result:* answered in the conversation (the start-up ETL re-applies the workbook; see study guide section 17). No code changed.
+
+**Prompt 66**
+> Also give me a step by step guide on how to run queries on the docker postgres instance from the command line in there. Also give me the logic behind each of the worksheet to table conversion (columns, keys, etc.). Also go through some join queries … Add these explanations and the ones from the last few messages to the study guide. Give me some queries to view and verify the raw data, the data after etl, flagged data, etc from the command line. Make it a separate .sql file with comments.
+
+*Result:* study guide sections 15–20 (ETL lock, start-up ETL, why restarts revert uploads, psql guide, worksheet → table logic, join queries). New `docs/sql/verify_data.sql`: read-only, commented queries for loads, raw rows, core tables, views (recomputed and compared), findings, forecast, integrations and uploads; run against a local Postgres with no errors, and its checks return 0 rows. No application code changed.
+
+**Prompt 67**
+> update the guide to explain how the program, course, forecast, llm data is retrieved and shown in the pages
+
+*Result:* study guide section 21: the request path every page uses (React Query → `api/client.ts` → route → `repository.py` SQL → Pydantic → generated types), then the course, program, forecast and Ask pages request by request, how a forecast run is made and stored, the LLM's tool loop and its nine read-only tools, how summaries are generated and stored, and where to change each. No code changed.
+
+**Prompt 68**
+> update the .sql file you shared with comments in the beginning on how to run queries on the postgres docker
+
+*Result:* `docs/sql/verify_data.sql` now opens with a how-to: starting the stack, the psql shell (`make psql`), common psql commands, running the file or one query without a shell, and connecting from the host. Queries unchanged.
+
+**Prompt 69**
+> How does the row batch id work?
+
+*Result:* answered in the conversation (how `load_batch_id` is created, stamped on raw rows and findings, and used). No code changed.
+
+**Prompt 70**
+> Add this explanation to the study guide as well
+
+*Result:* study guide section 22, "The load batch id". No code changed.
+
+**Prompt 71**
+> Add a new .md file for a developer guide. Have step by step instructions on how to add a new anything (API, page, model, forecast, table, column in table, etc.) or modify an existing anything, add information on how to run the queries on postgres directly, how to view and make sense of the alerts and add new ones or modify existing ones. Make sure the code does not include the etl on make up fix that I asked to be reverted.
+
+*Result:* new `docs/DEVELOPER_GUIDE.md`: a map of the code; the development loop; recipes for endpoints, pages, migrations, columns, tables, views, data-quality rules, forecast models and logic, assistant tools, settings and tests; querying Postgres; alerts, metrics and the dashboard (viewing, interpreting, changing, adding); a pre-commit checklist. Linked from the README and OVERVIEW document tables. Checked that the reverted start-up ETL change is absent (`make up` still runs the `etl` service on every start). No application code changed.

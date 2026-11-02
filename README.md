@@ -22,6 +22,7 @@ The whole flow is covered: source data → validated, idempotent loading → Pos
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Design decisions and trade-offs; scalability, security, monitoring, testing |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operating and troubleshooting: health checks, tracing a request, recovery |
 | [docs/TESTING.md](docs/TESTING.md) | Every test suite: what each file covers, how to run it, what it needs, CI, test doubles, and what is checked by hand |
+| [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) | Changing the code: step-by-step recipes (endpoints, pages, tables, columns, rules, forecast models, LLM tools), querying Postgres directly, and reading or changing the alerts |
 | [AI_USAGE.md](AI_USAGE.md) | How AI assistance was used, prompts, and what changed after review |
 
 ---

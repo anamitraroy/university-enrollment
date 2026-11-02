@@ -4,7 +4,7 @@
 //   make load                      # 20 virtual users for 1 minute (after a 15 s ramp-up)
 //   make load VUS=50 DURATION=3m
 //
-// Signs in ONCE in setup() and shares that session: nginx allows 5 sign-ins per minute per client, and
+// Signs in ONCE in setup() and shares that session: nginx allows 10 sign-ins a minute per client (bursts of 5), and
 // the point is to load the API and database, not the sign-in limiter. Read-only: no forecasts are run,
 // nothing is published, and the analyst role means roster views are masked and not audited.
 import http from "k6/http";
